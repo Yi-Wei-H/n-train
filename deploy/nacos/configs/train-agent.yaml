@@ -81,6 +81,8 @@ ntrain:
       title-naming-user: classpath:prompts/title-naming-user.st
       memory-extraction-system: classpath:prompts/memory-extraction-system.st
       memory-extraction-user: classpath:prompts/memory-extraction-user.st
+      memory-note-update-system: classpath:prompts/memory-note-update-system.st
+      memory-note-update-user: classpath:prompts/memory-note-update-user.st
       conversation-summary-system: classpath:prompts/conversation-summary-system.st
       conversation-summary-user: classpath:prompts/conversation-summary-user.st
       rag-system: classpath:prompts/rag-system.st

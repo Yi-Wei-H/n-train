@@ -33,7 +33,12 @@ public class PromptTemplates {
             Map.entry("firstInput", "冒烟"),
             Map.entry("roundContent", "冒烟"),
             Map.entry("previousSummary", "冒烟"),
-            Map.entry("knowledgeSegments", "冒烟"));
+            Map.entry("knowledgeSegments", "冒烟"),
+            Map.entry("noteMaxLength", 3000),
+            Map.entry("oldNote", "冒烟"),
+            Map.entry("deepMemory", "冒烟"),
+            Map.entry("newRounds", "冒烟"),
+            Map.entry("triggerNote", "冒烟"));
 
     private final AgentProperties agentProperties;
     private final EnumMap<PromptScene, PromptTemplate> systemTemplates = new EnumMap<>(PromptScene.class);

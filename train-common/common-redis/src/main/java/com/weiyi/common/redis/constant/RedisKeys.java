@@ -127,6 +127,11 @@ public final class RedisKeys {
         return "ntrain:agent:cache:chat:embedding:model:" + modelId;
     }
 
+    /** agent 记忆任务串行锁：同一账户的笔记更新与 dream 排队执行 */
+    public static String memoryTaskLock(long userId) {
+        return "ntrain:agent:lock:memory:task:" + userId;
+    }
+
     /** agent 通用缓存 key（namespace 自定，避免散落裸字符串） */
     public static String agentCache(String namespace, String key) {
         return "ntrain:agent:cache:" + namespace + ":" + key;

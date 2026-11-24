@@ -31,13 +31,13 @@ public class MemoryOutboxRelay {
     public void relay() {
         List<AMemoryTaskOutbox> pending = outboxService.scanPending(BATCH_LIMIT);
         for (AMemoryTaskOutbox task : pending) {
-            String topic = AgentConstants.MEMORY_TASK_SUMMARY.equals(task.getTaskType())
-                    ? AgentMqConst.TOPIC_CONVERSATION_SUMMARY : AgentMqConst.TOPIC_MEMORY_EXTRACTION;
+            Long messageId = parseMessageId(task.getRequestId());
             try {
-                // 不用 sendQuietly：投递异常必须感知并退避，静默吞掉会丢任务
-                mqSender.send(topic, null, task.getRequestId(), outboxService.eventOf(
+                // 不用 sendQuietly：投递异常必须感知并退避，静默吞掉会丢任务。
+                // 任务类型不认识也走这里：按投递失败退避，超限置 FAILED，不会静默丢弃
+                mqSender.send(topicOf(task.getTaskType()), null, task.getRequestId(), outboxService.eventOf(
                         task.getId(), task.getUserId(), task.getConversationId(),
-                        parseMessageId(task.getRequestId()), task.getTaskType(), task.getMemoryEpoch()));
+                        messageId, task.getTaskType(), task.getMemoryEpoch()));
                 outboxService.markSent(task.getId());
             } catch (Exception e) {
                 outboxService.markSendFailed(task.getId(), e.getMessage());
@@ -45,7 +45,19 @@ public class MemoryOutboxRelay {
         }
     }
 
-    /** requestId 还原消息 id（E-xxx 提炼 / S-xxx 摘要） */
+    /** 任务类型 → 主题；记忆笔记的两种触发（常规更新、用户要求遗忘）走同一主题 */
+    static String topicOf(String taskType) {
+        return switch (taskType) {
+            case AgentConstants.MEMORY_TASK_NOTE_UPDATE, AgentConstants.MEMORY_TASK_NOTE_FORGET ->
+                    AgentMqConst.TOPIC_MEMORY_NOTE_UPDATE;
+            case AgentConstants.MEMORY_TASK_DREAM -> AgentMqConst.TOPIC_MEMORY_DREAM;
+            case AgentConstants.MEMORY_TASK_EXTRACTION -> AgentMqConst.TOPIC_MEMORY_EXTRACTION;
+            case AgentConstants.MEMORY_TASK_SUMMARY -> AgentMqConst.TOPIC_CONVERSATION_SUMMARY;
+            default -> throw new IllegalArgumentException("未知的记忆任务类型：" + taskType);
+        };
+    }
+
+    /** requestId 还原消息 id（前缀 + 消息 id，取第一个连字符之后） */
     private Long parseMessageId(String requestId) {
         return Long.valueOf(requestId.substring(requestId.indexOf('-') + 1));
     }

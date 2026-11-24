@@ -24,6 +24,18 @@ public final class AgentMqConst {
     /** 会话摘要消费组 */
     public static final String GROUP_CONVERSATION_SUMMARY = "G_CONVERSATION_SUMMARY";
 
+    /** 记忆笔记更新：可分析轮数每满阈值、或用户说“忘掉X”时写 Outbox，Relay 投递，agent 自身消费 */
+    public static final String TOPIC_MEMORY_NOTE_UPDATE = "T_MEMORY_NOTE_UPDATE";
+
+    /** 记忆笔记更新消费组 */
+    public static final String GROUP_MEMORY_NOTE_UPDATE = "G_MEMORY_NOTE_UPDATE";
+
+    /** dream（整理深记忆）：定时扫描写 Outbox，Relay 投递，agent 自身消费 */
+    public static final String TOPIC_MEMORY_DREAM = "T_MEMORY_DREAM";
+
+    /** dream 消费组 */
+    public static final String GROUP_MEMORY_DREAM = "G_MEMORY_DREAM";
+
     private AgentMqConst() {
     }
 }

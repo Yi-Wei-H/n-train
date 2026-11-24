@@ -30,6 +30,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
@@ -77,6 +78,27 @@ public class MemoryService {
 
     public boolean enabled(Long userId) {
         return settingOf(userId).getEnabled() == AgentConstants.STATUS_ON;
+    }
+
+    /** 只读取设置行、不初始化；没有行时按建表默认口径返回（开启、纪元 0）。供定时扫描这类不该顺手写库的路径使用 */
+    public AUserMemorySetting settingOrDefault(Long userId) {
+        AUserMemorySetting setting = settingMapper.selectById(userId);
+        if (setting != null) {
+            return setting;
+        }
+        AUserMemorySetting defaults = new AUserMemorySetting();
+        defaults.setUserId(userId);
+        defaults.setEnabled(AgentConstants.STATUS_ON);
+        defaults.setVersion(0);
+        defaults.setMemoryEpoch(0);
+        return defaults;
+    }
+
+    /** 记忆任务是否仍然有效：开关开启且纪元与入队时一致（清空、关闭会递增纪元，作废在途任务） */
+    public boolean taskAlive(Long userId, Integer memoryEpoch) {
+        AUserMemorySetting setting = settingOrDefault(userId);
+        return setting.getEnabled() == AgentConstants.STATUS_ON
+                && Objects.equals(setting.getMemoryEpoch(), memoryEpoch);
     }
 
     /** 更新总开关：enabled 必填且只允许 1/2；version 冲突提示刷新；关闭/重置递增纪元（使在途提炼任务失效），开启不递增 */

@@ -162,8 +162,11 @@ public final class AgentConstants {
     /** 记忆标记：落库时记忆关闭（或该行不进入记忆），任何记忆任务都读不到 */
     public static final int MEMORY_ALLOWED_OFF = 0;
 
-    /** 记忆任务类型：记忆笔记更新（每满更新轮数触发一次，用户说“忘掉X”时额外触发） */
+    /** 记忆任务类型：记忆笔记更新（可分析用户轮每满更新轮数触发一次） */
     public static final String MEMORY_TASK_NOTE_UPDATE = "MEMORY_NOTE_UPDATE";
+
+    /** 记忆任务类型：用户说“忘掉X / 禁止X”额外触发的一次笔记更新（带上用户原话） */
+    public static final String MEMORY_TASK_NOTE_FORGET = "MEMORY_NOTE_FORGET";
 
     /** 记忆任务类型：dream，整理深记忆（仅定时扫描触发） */
     public static final String MEMORY_TASK_DREAM = "MEMORY_DREAM";

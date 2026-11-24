@@ -36,6 +36,9 @@ public enum PromptScene {
     /** 会话摘要压缩 */
     CONVERSATION_SUMMARY("conversation-summary"),
 
+    /** 记忆笔记更新（记忆 AI + 记忆笔记工具） */
+    MEMORY_NOTE_UPDATE("memory-note-update"),
+
     /** 知识问答分支（知识库检索接入后启用） */
     RAG("rag");
 

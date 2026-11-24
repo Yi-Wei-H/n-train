@@ -9,13 +9,15 @@ import com.weiyi.common.core.util.JacksonUtil;
 import com.weiyi.agent.server.mq.MemoryTaskEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 /**
- * 记忆任务 Outbox：入队与消息落库同事务（不丢任务）；Relay 投递失败退避重试；消费幂等回写。
+ * 记忆任务 Outbox：入队与触发它的那次落库同事务（不丢任务）；Relay 投递失败退避重试；消费幂等回写。
  */
 @Slf4j
 @Service
@@ -25,21 +27,58 @@ public class MemoryTaskOutboxService {
     /** 投递最大尝试次数，超过置 FAILED（任务积压告警人工介入） */
     private static final int MAX_ATTEMPTS = 5;
 
+    /** requestId 前缀：任务类型缩写 + 触发消息 id，与 task_type 组成唯一键，日志里一眼可辨 */
+    private static final Map<String, String> REQUEST_PREFIX = Map.of(
+            AgentConstants.MEMORY_TASK_NOTE_UPDATE, "N-",
+            AgentConstants.MEMORY_TASK_NOTE_FORGET, "F-",
+            AgentConstants.MEMORY_TASK_DREAM, "D-",
+            AgentConstants.MEMORY_TASK_EXTRACTION, "E-",
+            AgentConstants.MEMORY_TASK_SUMMARY, "S-");
+
     private final AMemoryTaskOutboxMapper outboxMapper;
 
-    /** 入队（调用方事务内）：requestId=本轮消息 id 前缀区分任务类型，唯一键防重复投递 */
-    public void enqueue(Long userId, Long conversationId, Long messageId, String taskType, Integer memoryEpoch) {
-        String requestId = (AgentConstants.MEMORY_TASK_SUMMARY.equals(taskType) ? "S-" : "E-") + messageId;
+    /**
+     * 入队：requestId = 任务前缀 + 消息 id，与 task_type 组成唯一键，同一轮消息的同种任务不重复入队。
+     * 同一任务此前已最终失败则重新打开（dream 失败后位置不动，等下次扫描重试）；
+     * 未完成的或已完成的直接跳过。返回是否真正入队。
+     * 并发重复只可能来自多实例同时扫描，那条路径没有外层事务，唯一键冲突按跳过处理。
+     */
+    public boolean enqueue(Long userId, Long conversationId, Long messageId, String taskType, Integer memoryEpoch) {
+        String requestId = requestId(taskType, messageId);
+        String payload = JacksonUtil.toJson(eventOf(null, userId, conversationId, messageId, taskType, memoryEpoch));
+        AMemoryTaskOutbox existing = outboxMapper.selectOne(Wrappers.<AMemoryTaskOutbox>lambdaQuery()
+                .eq(AMemoryTaskOutbox::getUserId, userId)
+                .eq(AMemoryTaskOutbox::getRequestId, requestId)
+                .eq(AMemoryTaskOutbox::getTaskType, taskType));
+        if (existing != null) {
+            return existing.getStatus() == AgentConstants.MEMORY_TASK_FAILED && outboxMapper.update(null,
+                    Wrappers.<AMemoryTaskOutbox>lambdaUpdate()
+                            .eq(AMemoryTaskOutbox::getId, existing.getId())
+                            .eq(AMemoryTaskOutbox::getStatus, AgentConstants.MEMORY_TASK_FAILED)
+                            .set(AMemoryTaskOutbox::getStatus, AgentConstants.MEMORY_TASK_PENDING)
+                            .set(AMemoryTaskOutbox::getAttempts, 0)
+                            .set(AMemoryTaskOutbox::getNextRetryAt, null)
+                            .set(AMemoryTaskOutbox::getConversationId, conversationId)
+                            .set(AMemoryTaskOutbox::getMemoryEpoch, memoryEpoch)
+                            .set(AMemoryTaskOutbox::getPayload, payload)
+                            .set(AMemoryTaskOutbox::getUpdatedAt, LocalDateTime.now())) > 0;
+        }
         AMemoryTaskOutbox task = new AMemoryTaskOutbox();
         task.setUserId(userId);
         task.setConversationId(conversationId);
         task.setRequestId(requestId);
         task.setTaskType(taskType);
         task.setMemoryEpoch(memoryEpoch);
-        task.setPayload(JacksonUtil.toJson(eventOf(null, userId, conversationId, messageId, taskType, memoryEpoch)));
+        task.setPayload(payload);
         task.setStatus(AgentConstants.MEMORY_TASK_PENDING);
         task.setAttempts(0);
-        outboxMapper.insert(task);
+        try {
+            outboxMapper.insert(task);
+            return true;
+        } catch (DuplicateKeyException e) {
+            log.info("[memory-outbox] 任务已在别处入队，跳过：userId={}, requestId={}", userId, requestId);
+            return false;
+        }
     }
 
     /** 扫描待投递任务（到期或未设置重试时间的优先，限量） */
@@ -129,12 +168,16 @@ public class MemoryTaskOutboxService {
                                    Long messageId, String taskType, Integer memoryEpoch) {
         MemoryTaskEvent event = new MemoryTaskEvent();
         event.setOutboxId(outboxId);
-        event.setRequestId((AgentConstants.MEMORY_TASK_SUMMARY.equals(taskType) ? "S-" : "E-") + messageId);
+        event.setRequestId(requestId(taskType, messageId));
         event.setUserId(userId);
         event.setConversationId(conversationId);
         event.setMessageId(messageId);
         event.setTaskType(taskType);
         event.setMemoryEpoch(memoryEpoch);
         return event;
+    }
+
+    private String requestId(String taskType, Long messageId) {
+        return REQUEST_PREFIX.getOrDefault(taskType, "X-") + messageId;
     }
 }
