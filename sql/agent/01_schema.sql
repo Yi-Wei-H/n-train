@@ -150,8 +150,6 @@ CREATE TABLE a_conversation (
     last_interaction_at TIMESTAMPTZ NULL,
     title_status       SMALLINT     NOT NULL DEFAULT 0,
     title_triggered_at TIMESTAMPTZ  NULL,
-    summary            TEXT         NULL,
-    summary_message_id BIGINT       NULL,
     status             SMALLINT     NOT NULL DEFAULT 1,
     deleted            SMALLINT     NOT NULL DEFAULT 0,
     created_at         TIMESTAMPTZ  NOT NULL DEFAULT now(),
@@ -167,8 +165,6 @@ COMMENT ON COLUMN a_conversation.last_message_at IS '最近消息时间';
 COMMENT ON COLUMN a_conversation.last_interaction_at IS '最近有效用户交互时间（72h翻篇判定锚点；标题/系统任务不刷新）';
 COMMENT ON COLUMN a_conversation.title_status IS '标题状态：0未触发 1生成中 2成功 3最终失败（保留占位不补发）';
 COMMENT ON COLUMN a_conversation.title_triggered_at IS '标题任务首次触发时间（每会话只触发一次）';
-COMMENT ON COLUMN a_conversation.summary IS '当前会话压缩摘要（不跨会话，异步任务写入）';
-COMMENT ON COLUMN a_conversation.summary_message_id IS '摘要覆盖到的消息水位（写入前校验不后退）';
 COMMENT ON COLUMN a_conversation.status IS '状态：1正常 2归档';
 
 -- ---------------------------------------------------------------------
@@ -224,6 +220,7 @@ COMMENT ON COLUMN a_ai_request.err_msg IS '失败/拒绝原因';
 -- 消息表：一条消息 = 一轮对话（触发输入 → 工具调用 → AI 回复）
 -- role = user 用户（消息/卡片）、assistant AI、system 系统自动（如标题生成）；
 -- 历史类读取（上下文组装 / 标题素材 / 前端历史）默认排除 system 轮。
+-- memory_allowed：落库那一刻记忆是否开启。开启=允许被记忆任务整理；关闭期间的消息任何记忆任务都读不到。
 -- ---------------------------------------------------------------------
 CREATE TABLE a_message (
     id               BIGINT       NOT NULL,
@@ -237,10 +234,12 @@ CREATE TABLE a_message (
     chat_model_id    BIGINT       NULL,
     usage_log_id     BIGINT       NULL,
     refs             VARCHAR(1024) NULL,
+    memory_allowed   SMALLINT     NOT NULL DEFAULT 0,
     created_at       TIMESTAMPTZ  NOT NULL DEFAULT now(),
     PRIMARY KEY (id)
 );
 CREATE INDEX idx_msg_conv ON a_message (conversation_id, id);
+CREATE INDEX idx_msg_memory ON a_message (memory_allowed, id);
 
 COMMENT ON TABLE a_message IS '消息表（一条=一轮对话）';
 COMMENT ON COLUMN a_message.role IS '触发方：user用户 assistant AI system系统自动（如标题生成）';
@@ -252,6 +251,7 @@ COMMENT ON COLUMN a_message.tools IS '本轮调用的工具清单（JSON 数组�
 COMMENT ON COLUMN a_message.chat_model_id IS '文字模型ID';
 COMMENT ON COLUMN a_message.usage_log_id IS '关联用量流水ID（a_usage_log.id，token 用量记录在用量表）';
 COMMENT ON COLUMN a_message.refs IS 'RAG引用溯源';
+COMMENT ON COLUMN a_message.memory_allowed IS '记忆标记：1落库时记忆开启（允许被整理）0不允许（关闭期间的轮次任何记忆任务都读不到）；默认0，历史消息不进入记忆';
 
 -- ---------------------------------------------------------------------
 -- 便捷卡片表：聊天输入框上方的快捷提问卡片（点击即发送固定提示词）
@@ -356,44 +356,54 @@ COMMENT ON COLUMN a_ai_operation.expires_at IS '确认摘要失效时间（默�
 COMMENT ON COLUMN a_ai_operation.execution_lease_until IS '执行租约到期时间（崩溃后恢复任务据此回收）';
 COMMENT ON COLUMN a_ai_operation.recovery_attempts IS '恢复任务已尝试次数';
 -- ---------------------------------------------------------------------
--- 账户长期记忆表：跨会话保留的稳定低敏感偏好（真相源 PostgreSQL，随修改/删除/清空变更）。
--- SINGLE 单值键同 key 只一行（dedupe_key=key）；MULTI 按内容指纹去重（dedupe_key=内容SHA-256）。
+-- 记忆笔记表：每账户一行，一篇 md 记近期可能需要的事与待验证的事，也是深记忆的候选。
+-- 由记忆 AI 在笔记更新时整篇覆写；dream 也会改写（去掉已写进深记忆的条目、写回降级的条目）。
+-- note_covered_id 为笔记整理位置：记忆任务只读 id 大于该位置且 memory_allowed = 1 的消息。
 -- ---------------------------------------------------------------------
-CREATE TABLE a_user_memory (
-    id                 BIGINT        NOT NULL,
-    user_id            BIGINT        NOT NULL,
-    memory_key         VARCHAR(64)   NOT NULL,
-    value_mode         SMALLINT      NOT NULL DEFAULT 1,
-    dedupe_key         VARCHAR(80)   NOT NULL,
-    category           VARCHAR(32)   NOT NULL,
-    content            VARCHAR(200)  NOT NULL,
-    source_type        VARCHAR(16)   NOT NULL,
-    source_message_id  BIGINT        NULL,
-    confidence         NUMERIC(3,2)  NOT NULL DEFAULT 1.00,
-    status             SMALLINT      NOT NULL DEFAULT 1,
-    version            INT           NOT NULL DEFAULT 0,
-    last_confirmed_at  TIMESTAMPTZ   NULL,
-    created_at         TIMESTAMPTZ   NOT NULL DEFAULT now(),
-    updated_at         TIMESTAMPTZ   NOT NULL DEFAULT now(),
-    PRIMARY KEY (id)
+CREATE TABLE a_memory_note (
+    user_id          BIGINT      NOT NULL,
+    content          TEXT        NOT NULL DEFAULT '',
+    note_covered_id  BIGINT      NULL,
+    pending_rounds   INT         NOT NULL DEFAULT 0,
+    version          INT         NOT NULL DEFAULT 0,
+    deleted          SMALLINT    NOT NULL DEFAULT 0,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id)
 );
-CREATE INDEX idx_user_memory_user ON a_user_memory (user_id, status, category);
-CREATE UNIQUE INDEX uk_user_memory_dedupe ON a_user_memory (user_id, memory_key, dedupe_key);
 
-COMMENT ON TABLE a_user_memory IS '账户长期记忆表（属于账户不属于会话，72h轮换不清除）';
-COMMENT ON COLUMN a_user_memory.memory_key IS '规范键，如 seat_preference/departure_city/response_style';
-COMMENT ON COLUMN a_user_memory.value_mode IS '取值模式：1单值SINGLE 2多条MULTI';
-COMMENT ON COLUMN a_user_memory.dedupe_key IS '去重键：SINGLE=memory_key；MULTI=规范化内容SHA-256';
-COMMENT ON COLUMN a_user_memory.category IS '分类：TRAVEL_PREFERENCE/COMMUNICATION_PREFERENCE/STABLE_CONSTRAINT/USER_FACT';
-COMMENT ON COLUMN a_user_memory.content IS '单条简洁正文（长度受限）';
-COMMENT ON COLUMN a_user_memory.source_type IS '来源：USER_EXPLICIT对话显式/USER_MANUAL手动/AUTO_EXTRACTED提炼';
-COMMENT ON COLUMN a_user_memory.confidence IS '置信度0~1，显式用户指令为1';
-COMMENT ON COLUMN a_user_memory.status IS '状态：1启用 2停用';
-COMMENT ON COLUMN a_user_memory.version IS '乐观锁版本，异步任务防旧写';
-COMMENT ON COLUMN a_user_memory.last_confirmed_at IS '最近用户确认或系统采纳时间';
+COMMENT ON TABLE a_memory_note IS '记忆笔记表（属于账户不属于会话，会话归档不影响）';
+COMMENT ON COLUMN a_memory_note.content IS '记忆笔记 md：每条带记录时间、状态、依据，具体格式由记忆 AI 决定';
+COMMENT ON COLUMN a_memory_note.note_covered_id IS '笔记已整理到的消息 id（指针）：笔记更新成功后移到本次读到的最后一条可分析消息';
+COMMENT ON COLUMN a_memory_note.pending_rounds IS '可分析且未触发的用户轮数：随消息落库加一，达到更新轮数并入队后清零';
+COMMENT ON COLUMN a_memory_note.version IS '乐观锁版本，记忆任务与用户编辑防旧写';
+COMMENT ON COLUMN a_memory_note.deleted IS '逻辑删除：仅注销数据清理置 1';
 
 -- ---------------------------------------------------------------------
--- 记忆设置表：总开关 + 单调递增纪元（删除/清空/关闭使旧异步提炼结果失效防复活）。
+-- 深记忆表：每账户一行，一篇 md 记人物画像与确定的事（含近期已确定的变化）。
+-- 仅 dream 可写，会话过程中不更新；dream_covered_id 为 dream 整理位置，与笔记位置各自独立。
+-- ---------------------------------------------------------------------
+CREATE TABLE a_user_memory_deep (
+    user_id           BIGINT      NOT NULL,
+    content           TEXT        NOT NULL DEFAULT '',
+    dream_covered_id  BIGINT      NULL,
+    last_dream_at     TIMESTAMPTZ NULL,
+    dream_model_id    BIGINT      NULL,
+    version           INT         NOT NULL DEFAULT 0,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id)
+);
+
+COMMENT ON TABLE a_user_memory_deep IS '深记忆表（每账户一篇，仅 dream 写入）';
+COMMENT ON COLUMN a_user_memory_deep.content IS '深记忆 md：人物画像 + 确定的事，不出现不确定的内容';
+COMMENT ON COLUMN a_user_memory_deep.dream_covered_id IS 'dream 已整理到的消息 id（指针）：dream 成功后移到本次读到的最后一条可分析消息';
+COMMENT ON COLUMN a_user_memory_deep.last_dream_at IS '上次 dream 成功时间（同一账户两次 dream 最小间隔的计时锚点）';
+COMMENT ON COLUMN a_user_memory_deep.dream_model_id IS '最近一次写入深记忆的记忆 AI 模型，可与聊天模型不同';
+COMMENT ON COLUMN a_user_memory_deep.version IS '乐观锁版本，dream 与用户编辑防旧写';
+
+-- ---------------------------------------------------------------------
+-- 记忆设置表：总开关 + 单调递增纪元（清空/关闭时递增，作废在途记忆任务防复活）。
 -- ---------------------------------------------------------------------
 CREATE TABLE a_user_memory_setting (
     user_id       BIGINT      NOT NULL,
@@ -405,31 +415,11 @@ CREATE TABLE a_user_memory_setting (
 );
 
 COMMENT ON TABLE a_user_memory_setting IS '账户记忆设置表（总开关默认开启）';
-COMMENT ON COLUMN a_user_memory_setting.enabled IS '总开关：1开启 2关闭（关闭不提炼不注入，已有内容保留）';
-COMMENT ON COLUMN a_user_memory_setting.memory_epoch IS '记忆纪元：删除/清空/关闭重置时递增，旧提炼任务比对后放弃';
+COMMENT ON COLUMN a_user_memory_setting.enabled IS '总开关：1开启 2关闭（关闭不整理不注入，已有内容保留）';
+COMMENT ON COLUMN a_user_memory_setting.memory_epoch IS '记忆纪元：清空/关闭时递增，入队时不一致的记忆任务放弃';
 
 -- ---------------------------------------------------------------------
--- 记忆审计表：只记操作要素，不保存被删正文（删除后不可从审计恢复内容）。
--- ---------------------------------------------------------------------
-CREATE TABLE a_user_memory_audit (
-    id            BIGINT      NOT NULL,
-    user_id       BIGINT      NOT NULL,
-    operation     VARCHAR(32) NOT NULL,
-    memory_id     BIGINT      NULL,
-    category      VARCHAR(32) NULL,
-    operator_type VARCHAR(16) NOT NULL,
-    request_id    VARCHAR(64) NULL,
-    result_code   VARCHAR(32) NULL,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (id)
-);
-CREATE INDEX idx_user_memory_audit ON a_user_memory_audit (user_id, created_at);
-
-COMMENT ON TABLE a_user_memory_audit IS '记忆操作审计表（追加写）';
-COMMENT ON COLUMN a_user_memory_audit.operation IS '操作：CREATE/UPDATE/ENABLE/DISABLE/DELETE/CLEAR/SETTING/EXTRACTION_ACCEPT/EXTRACTION_REJECT';
-
--- ---------------------------------------------------------------------
--- 记忆任务 Outbox 表：主回复消息与任务行同事务提交，Relay 投递 MQ，防丢防重。
+-- 记忆任务 Outbox 表：笔记更新任务与消息落库同事务提交，dream 任务由定时扫描提交；Relay 投递 MQ，防丢防重。
 -- ---------------------------------------------------------------------
 CREATE TABLE a_memory_task_outbox (
     id               BIGINT        NOT NULL,
@@ -449,8 +439,8 @@ CREATE TABLE a_memory_task_outbox (
 CREATE UNIQUE INDEX uk_memory_outbox ON a_memory_task_outbox (user_id, request_id, task_type);
 CREATE INDEX idx_memory_outbox_status ON a_memory_task_outbox (status, next_retry_at);
 
-COMMENT ON TABLE a_memory_task_outbox IS '记忆任务Outbox表（提炼/摘要，与消息落库同事务）';
-COMMENT ON COLUMN a_memory_task_outbox.task_type IS '任务类型：MEMORY_EXTRACTION提炼/CONVERSATION_SUMMARY会话摘要';
-COMMENT ON COLUMN a_memory_task_outbox.memory_epoch IS '入队时记忆纪元（仅提炼任务），消费前比对防复活';
-COMMENT ON COLUMN a_memory_task_outbox.payload IS '最小任务数据JSON（消息id/摘要水位），消费端回查已落库内容';
+COMMENT ON TABLE a_memory_task_outbox IS '记忆任务Outbox表（笔记更新/dream）';
+COMMENT ON COLUMN a_memory_task_outbox.task_type IS '任务类型：MEMORY_NOTE_UPDATE笔记更新/MEMORY_DREAM深记忆整理';
+COMMENT ON COLUMN a_memory_task_outbox.memory_epoch IS '入队时记忆纪元，消费与写入前比对，不一致则放弃';
+COMMENT ON COLUMN a_memory_task_outbox.payload IS '最小任务数据JSON（消息id），消费端按 userId 回查已落库内容';
 COMMENT ON COLUMN a_memory_task_outbox.status IS '状态：0待投递 1已投递 2已消费 3失败';
