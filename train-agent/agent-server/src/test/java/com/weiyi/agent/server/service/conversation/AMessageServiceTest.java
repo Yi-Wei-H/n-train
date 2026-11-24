@@ -8,6 +8,7 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.weiyi.agent.api.dto.AMessageDTO;
 import com.weiyi.agent.api.dto.AMessageQuery;
+import com.weiyi.agent.server.constant.AgentConstants;
 import com.weiyi.agent.server.req.AMessageReq;
 import com.weiyi.agent.server.entity.AMessage;
 import com.weiyi.agent.server.mapper.AMessageMapper;
@@ -62,6 +63,7 @@ class AMessageServiceTest {
         req.setCardId(5L);
         req.setChatModelId(3L);
         req.setUsageLogId(99L);
+        req.setMemoryAllowed(true);
 
         messageService.create(req);
 
@@ -75,6 +77,34 @@ class AMessageServiceTest {
         assertEquals(5L, saved.getCardId());
         assertEquals(3L, saved.getChatModelId());
         assertEquals(99L, saved.getUsageLogId());
+        assertEquals(AgentConstants.MEMORY_ALLOWED_ON, saved.getMemoryAllowed());
+    }
+
+    @Test
+    @DisplayName("新增：调用方未传记忆标记，一律按不允许整理落库")
+    void testCreateWithoutMemoryFlag() {
+        AMessageReq req = new AMessageReq();
+        req.setConversationId(7L);
+        req.setRole("system");
+        req.setReply("新会话标题");
+
+        messageService.create(req);
+
+        ArgumentCaptor<AMessage> captor = ArgumentCaptor.forClass(AMessage.class);
+        verify(messageMapper).insert(captor.capture());
+        assertEquals(AgentConstants.MEMORY_ALLOWED_OFF, captor.getValue().getMemoryAllowed());
+    }
+
+    @Test
+    @DisplayName("记忆源数据：按账户跨会话读取位置之后允许记忆的消息，位置为空从头读")
+    void testMemoryAllowedAfter() {
+        when(messageMapper.selectMemoryAllowed(100L, 500L, 40)).thenReturn(List.of(row()));
+
+        assertEquals(1, messageService.memoryAllowedAfter(100L, 500L, 40).size());
+        messageService.memoryAllowedAfter(100L, null, 40);
+
+        verify(messageMapper).selectMemoryAllowed(100L, 500L, 40);
+        verify(messageMapper).selectMemoryAllowed(100L, 0L, 40);
     }
 
     @Test

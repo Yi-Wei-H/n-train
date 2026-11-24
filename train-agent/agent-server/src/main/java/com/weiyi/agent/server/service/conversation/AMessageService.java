@@ -105,7 +105,11 @@ public class AMessageService {
         return messageMapper.selectById(id);
     }
 
-    /** 新增一轮消息（一条=一轮对话，表不可变只 INSERT），返回消息 id */
+    /**
+     * 新增一轮消息（一条=一轮对话，表不可变只 INSERT），返回消息 id。
+     * 所有消息都从这里落库，记忆标记也只在这里写：调用方按"用户发送这一轮时记忆是否开启"传入，
+     * 没传一律按不允许处理。
+     */
     public Long create(AMessageReq req) {
         BizAssert.isTrue(ROLES.contains(req.getRole()), ErrorCode.PARAM_ERROR,
                 "触发方只允许 user/assistant/system");
@@ -114,8 +118,18 @@ public class AMessageService {
                     "用户轮须有输入内容或卡片");
         }
         AMessage message = BeanCopyUtils.copy(req, AMessage.class);
+        message.setMemoryAllowed(Boolean.TRUE.equals(req.getMemoryAllowed())
+                ? AgentConstants.MEMORY_ALLOWED_ON : AgentConstants.MEMORY_ALLOWED_OFF);
         messageMapper.insert(message);
         log.info("轮次消息已记录：conversationId={}, role={}, id={}", message.getConversationId(), message.getRole(), message.getId());
         return message.getId();
+    }
+
+    /**
+     * 记忆任务的源数据：某账户名下 id 大于 afterId 且允许记忆的消息，按 id 升序，跨会话。
+     * afterId 为空表示从头读；limit 由调用方按单次可读上限给定。
+     */
+    public List<AMessage> memoryAllowedAfter(Long userId, Long afterId, int limit) {
+        return messageMapper.selectMemoryAllowed(userId, afterId == null ? 0L : afterId, limit);
     }
 }

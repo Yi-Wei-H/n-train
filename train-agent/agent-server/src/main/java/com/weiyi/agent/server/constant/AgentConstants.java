@@ -156,6 +156,18 @@ public final class AgentConstants {
     /** 记忆任务状态：最终失败（放弃） */
     public static final int MEMORY_TASK_FAILED = 3;
 
+    /** 记忆标记（a_message.memory_allowed）：落库时记忆开启，允许被记忆任务整理 */
+    public static final int MEMORY_ALLOWED_ON = 1;
+
+    /** 记忆标记：落库时记忆关闭（或该行不进入记忆），任何记忆任务都读不到 */
+    public static final int MEMORY_ALLOWED_OFF = 0;
+
+    /** 记忆任务类型：记忆笔记更新（每满更新轮数触发一次，用户说“忘掉X”时额外触发） */
+    public static final String MEMORY_TASK_NOTE_UPDATE = "MEMORY_NOTE_UPDATE";
+
+    /** 记忆任务类型：dream，整理深记忆（仅定时扫描触发） */
+    public static final String MEMORY_TASK_DREAM = "MEMORY_DREAM";
+
     /** FSM 顶层状态（工作记忆 state 字段）：空闲，执行顶层意图路由 */
     public static final String FSM_IDLE = "IDLE";
 

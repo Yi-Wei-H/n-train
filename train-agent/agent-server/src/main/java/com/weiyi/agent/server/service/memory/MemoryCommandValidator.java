@@ -50,7 +50,7 @@ public class MemoryCommandValidator {
 
     private final AgentProperties agentProperties;
 
-    /** 校验记忆正文，违规抛业务异常（错误信息不回显原文） */
+    /** 校验单条记忆正文（对话内"记住X"）：非空、单条长度受限，再做内容安全校验；违规抛业务异常 */
     public void validateContent(String content) {
         if (content == null || content.isBlank()) {
             throw new BusinessException(ErrorCode.AI_INPUT_INVALID, "记忆内容不能为空");
@@ -59,6 +59,18 @@ public class MemoryCommandValidator {
         if (text.length() > agentProperties.getMemory().getMaxContentLength()) {
             throw new BusinessException(ErrorCode.AI_INPUT_INVALID, "记忆内容过长");
         }
+        validateSafety(text);
+    }
+
+    /**
+     * 整篇文档的内容安全校验（记忆笔记 / 深记忆，记忆 AI 写入与用户手动编辑共用）：
+     * 只查敏感信息与操作性指令，长度由调用方按各文档的上限判断；违规抛业务异常。
+     */
+    public void validateSafety(String content) {
+        if (content == null) {
+            throw new BusinessException(ErrorCode.AI_INPUT_INVALID, "记忆内容不能为空");
+        }
+        String text = content.strip();
         if (ID_CARD.matcher(text).find() || MOBILE.matcher(text).find()
                 || EMAIL.matcher(text).find() || LONG_DIGITS.matcher(text).find()) {
             reject("sensitive-pattern");

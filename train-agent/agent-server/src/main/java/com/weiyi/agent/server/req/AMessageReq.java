@@ -41,4 +41,7 @@ public class AMessageReq {
     /** RAG 引用溯源（JSON 字符串） */
     @Size(max = 1024, message = "引用溯源不能超过 1024 字")
     private String refs;
+
+    /** 落库时记忆是否开启（允许被记忆任务整理）；空=不允许 */
+    private Boolean memoryAllowed;
 }

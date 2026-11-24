@@ -58,4 +58,7 @@ public class AMessage implements Serializable {
 
     /** RAG 引用溯源（JSON 字符串，整存整取） */
     private String refs;
+
+    /** 记忆标记：1 落库时记忆开启（允许被整理）0 不允许；记忆任务只读标记为 1 的消息 */
+    private Integer memoryAllowed;
 }

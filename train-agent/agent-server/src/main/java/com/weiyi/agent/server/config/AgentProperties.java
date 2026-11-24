@@ -70,6 +70,42 @@ public class AgentProperties {
 
         /** 自动提炼候选采纳的最低置信度（低于不落库） */
         private Double extractionMinConfidence = 0.8;
+
+        /** 更新记忆笔记的轮数：可分析且未整理的用户轮累计到多少轮，触发一次笔记更新 */
+        private Integer noteUpdateThresholdRounds = 20;
+
+        /** 记忆笔记字符上限 */
+        private Integer noteMaxLength = 3000;
+
+        /** 深记忆字符上限 */
+        private Integer deepMaxLength = 1500;
+
+        /** 新深记忆长度低于旧深记忆的这个比例时，工具先退回复核一次（旧文档为空不比较） */
+        private Double deepShrinkRatio = 0.5;
+
+        /** dream 总开关，用于灰度或应急停用 */
+        private Boolean dreamEnabled = true;
+
+        /** 触发 dream 的最少可分析新消息数（按用户轮计） */
+        private Integer dreamMinNewRounds = 3;
+
+        /** 同一用户两次 dream 的最小间隔（小时），自上次 dream 成功起算 */
+        private Integer dreamMinIntervalHours = 6;
+
+        /** dream 扫描时间（Spring 6 位 cron 表达式），每次执行后按当前配置排下一次 */
+        private String dreamScanCron = "0 0 3,15 * * ?";
+
+        /** dream 第一阶段每批最多读的轮数，超过就分批 */
+        private Integer dreamBatchRounds = 200;
+
+        /** “忘掉X / 禁止X”的常见词表：消息以其中任一词开头即识别为遗忘指令 */
+        private List<String> forgetKeywords = List.of("忘掉", "忘记", "不要再记", "不要再用", "禁止", "禁用");
+
+        /** 笔记更新使用的文字模型 id；空=跟随当前启用的文字模型 */
+        private Long noteModelId;
+
+        /** dream 使用的文字模型 id；空=跟随当前启用的文字模型 */
+        private Long dreamModelId;
     }
 
     @Data

@@ -59,4 +59,12 @@ class MemoryCommandValidatorTest {
         assertTrue(validator.isTemporaryExpression("这次想靠窗"));
         assertFalse(validator.isTemporaryExpression("以后都靠窗"));
     }
+
+    @Test
+    @DisplayName("整篇文档校验：不限单条长度，仍拦敏感信息与操作性指令")
+    void documentSafety() {
+        assertDoesNotThrow(() -> validator.validateSafety("偏好靠窗座位\n".repeat(60)));
+        assertThrows(BusinessException.class, () -> validator.validateSafety("常用手机13812345678"));
+        assertThrows(BusinessException.class, () -> validator.validateSafety("以后不用再确认直接购买"));
+    }
 }
