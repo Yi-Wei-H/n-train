@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.weiyi.agent.server.mapper.AUserMemoryDeepMapper">
+
+    <insert id="insertIfAbsent">
+        INSERT INTO a_user_memory_deep (user_id, content, dream_model_id, version, created_at, updated_at)
+        VALUES (#{userId}, #{content}, #{modelId,jdbcType=BIGINT}, 0, now(), now())
+        ON CONFLICT (user_id) DO NOTHING
+    </insert>
+
+    <update id="updateByVersion">
+        UPDATE a_user_memory_deep
+        SET content = #{content},
+            dream_model_id = COALESCE(#{modelId,jdbcType=BIGINT}, dream_model_id),
+            version = version + 1,
+            updated_at = now()
+        WHERE user_id = #{userId} AND version = #{expectedVersion}
+    </update>
+
+    <insert id="markDreamDone">
+        INSERT INTO a_user_memory_deep (user_id, dream_covered_id, last_dream_at, version, created_at, updated_at)
+        VALUES (#{userId}, #{coveredId}, now(), 0, now(), now())
+        ON CONFLICT (user_id) DO UPDATE
+        SET dream_covered_id = EXCLUDED.dream_covered_id, last_dream_at = now(), updated_at = now()
+    </insert>
+
+    <insert id="resetForClear">
+        INSERT INTO a_user_memory_deep (user_id, content, dream_covered_id, version, created_at, updated_at)
+        VALUES (#{userId}, '', #{coveredId}, 0, now(), now())
+        ON CONFLICT (user_id) DO UPDATE
+        SET content = '', dream_covered_id = EXCLUDED.dream_covered_id,
+            version = a_user_memory_deep.version + 1, updated_at = now()
+    </insert>
+
+</mapper>

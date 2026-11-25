@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.weiyi.agent.server.mapper.AMessageMapper">
+
+    <select id="selectMemoryAllowed" resultType="com.weiyi.agent.server.entity.AMessage">
+        SELECT m.* FROM a_message m
+        JOIN a_conversation c ON c.id = m.conversation_id
+        WHERE c.user_id = #{userId} AND c.deleted = 0
+          AND m.memory_allowed = 1 AND m.id &gt; #{afterId}
+        ORDER BY m.id
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectDreamCandidates" resultType="com.weiyi.agent.server.dto.ADreamCandidateDTO">
+        SELECT c.user_id,
+               COUNT(*)                                             AS new_rounds,
+               MAX(m.id)                                            AS last_message_id,
+               (ARRAY_AGG(m.conversation_id ORDER BY m.id DESC))[1] AS conversation_id,
+               COALESCE(s.memory_epoch, 0)                          AS memory_epoch
+        FROM a_message m
+        JOIN a_conversation c ON c.id = m.conversation_id
+        LEFT JOIN a_user_memory_deep d ON d.user_id = c.user_id
+        LEFT JOIN a_user_memory_setting s ON s.user_id = c.user_id
+        WHERE c.deleted = 0
+          AND m.role = 'user' AND m.memory_allowed = 1
+          AND m.id &gt; COALESCE(d.dream_covered_id, 0)
+          AND (s.enabled IS NULL OR s.enabled = 1)
+          AND (d.last_dream_at IS NULL
+               OR d.last_dream_at &lt;= now() - #{intervalHours} * INTERVAL '1 hour')
+        GROUP BY c.user_id, s.memory_epoch
+        HAVING COUNT(*) &gt;= #{minRounds}
+        ORDER BY MAX(m.id)
+    </select>
+
+    <select id="selectLatestIdByUser" resultType="java.lang.Long">
+        SELECT MAX(m.id) FROM a_message m
+        JOIN a_conversation c ON c.id = m.conversation_id
+        WHERE c.user_id = #{userId} AND c.deleted = 0
+    </select>
+
+</mapper>

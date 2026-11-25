@@ -145,11 +145,11 @@ ntrain
 │   ├── member-api               会员域契约：账号管理、重置密码、巡检触发（供 admin/task 调用）
 │   └── member-server            会员域服务 :8001：账号/乘客/钱包/短信登录 + H5 BFF
 ├── train-admin                  系统域服务 :8002：RBAC/日志 + 管理端 BFF + MQ 日志消费
-├── train-task                   任务域服务 :8006：Quartz JDBC + 任务管理台，6 个 Job 经 Feign 触发
+├── train-task                   任务域服务 :8006：Quartz JDBC + 任务管理台，8 个 Job 经 Feign 触发（business / member / agent）
 │                                （新增定时任务必须继承 TraceIdJob，否则不进追踪链）
 ├── train-gateway                网关 :8000：路由（member/admin/task/agent）/ 认证 / 白名单 / TraceIdGlobalFilter / 跨域
 ├── train-agent                  智能问询域（板块①模型配置 ②会话消息 ④便捷卡片 ⑥用户端聊天已落地，③知识库与 RAG 预留）
-│   ├── agent-api                管理面契约 jar：模型 / 预设 / 用户授权 / 会话 / 消息 / 卡片 / 用量 七组 Feign 接口
+│   ├── agent-api                契约 jar：管理面（模型 / 预设 / 用户授权 / 会话 / 消息 / 卡片 / 用量 七组 Feign 接口）+ 记忆巡检触发（供 task 调用）
 │   └── agent-server             智能问询服务 :8004：模型配置与动态客户端、SSE 聊天编排（意图路由 + 工具 + 安全）、
 │                                长期记忆与会话摘要（Outbox + MQ）、快捷卡片；依赖 common-core/mybatis/redis/web/mq/security
 └── train-ui                     前端：web（H5 用户端 :5173）+ admin（管理端 :5174）

@@ -27,7 +27,10 @@ public enum JobEnum {
             RefundConfirmSweepJob.class, "20 * * * * ?"),
 
     SK_TOKEN_TOPUP("令牌补偿", "定时扫描令牌耗尽但仍有余票的车次，加量并覆盖缓存（默认每 5 分钟）",
-            SkTokenTopupJob.class, "0 */5 * * * ?");
+            SkTokenTopupJob.class, "0 */5 * * * ?"),
+
+    MEMORY_DREAM_SCAN("记忆 dream 扫描", "定时找出有足够新对话的用户，入队 dream 任务整理深记忆（默认每天 3 点和 15 点各一次）",
+            MemoryDreamScanJob.class, "0 0 3,15 * * ?");
 
     /** 任务组（全部任务统一 DEFAULT 组） */
     public static final String JOB_GROUP = "DEFAULT";

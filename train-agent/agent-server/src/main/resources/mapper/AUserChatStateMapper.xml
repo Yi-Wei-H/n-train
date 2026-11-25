@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.weiyi.agent.server.mapper.AUserChatStateMapper">
+
+    <insert id="insertIgnore">
+        INSERT INTO a_user_chat_state (user_id) VALUES (#{userId}) ON CONFLICT (user_id) DO NOTHING
+    </insert>
+
+    <select id="selectForUpdate" resultType="com.weiyi.agent.server.entity.AUserChatState">
+        SELECT * FROM a_user_chat_state WHERE user_id = #{userId} FOR UPDATE
+    </select>
+
+</mapper>

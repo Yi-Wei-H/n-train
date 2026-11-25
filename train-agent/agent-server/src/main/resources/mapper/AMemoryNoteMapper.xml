@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.weiyi.agent.server.mapper.AMemoryNoteMapper">
+
+    <insert id="increasePendingRounds">
+        INSERT INTO a_memory_note (user_id, pending_rounds, version, deleted, created_at, updated_at)
+        VALUES (#{userId}, 1, 0, 0, now(), now())
+        ON CONFLICT (user_id) DO UPDATE
+        SET pending_rounds = a_memory_note.pending_rounds + 1, updated_at = now()
+        WHERE a_memory_note.deleted = 0
+    </insert>
+
+    <update id="resetPendingRounds">
+        UPDATE a_memory_note
+        SET pending_rounds = 0, updated_at = now()
+        WHERE user_id = #{userId} AND deleted = 0
+    </update>
+
+    <insert id="insertIfAbsent">
+        INSERT INTO a_memory_note (user_id, content, note_covered_id, pending_rounds, version, deleted,
+                                   created_at, updated_at)
+        VALUES (#{userId}, #{content}, #{coveredId,jdbcType=BIGINT}, 0, 0, 0, now(), now())
+        ON CONFLICT (user_id) DO NOTHING
+    </insert>
+
+    <update id="updateByVersion">
+        UPDATE a_memory_note
+        SET content = #{content},
+            note_covered_id = COALESCE(#{coveredId,jdbcType=BIGINT}, note_covered_id),
+            version = version + 1,
+            updated_at = now()
+        WHERE user_id = #{userId} AND deleted = 0 AND version = #{expectedVersion}
+    </update>
+
+    <insert id="resetForClear">
+        INSERT INTO a_memory_note (user_id, content, note_covered_id, pending_rounds, version, deleted,
+                                   created_at, updated_at)
+        VALUES (#{userId}, '', #{coveredId}, 0, 0, 0, now(), now())
+        ON CONFLICT (user_id) DO UPDATE
+        SET content = '', note_covered_id = EXCLUDED.note_covered_id, pending_rounds = 0,
+            version = a_memory_note.version + 1, updated_at = now()
+        WHERE a_memory_note.deleted = 0
+    </insert>
+
+</mapper>

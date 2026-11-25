@@ -80,10 +80,7 @@ public class AgentProperties {
         /** 同一用户两次 dream 的最小间隔（小时），自上次 dream 成功起算 */
         private Integer dreamMinIntervalHours = 6;
 
-        /** dream 扫描时间（Spring 6 位 cron 表达式），每次执行后按当前配置排下一次 */
-        private String dreamScanCron = "0 0 3,15 * * ?";
-
-        /** dream 第一阶段每批最多读的轮数，超过就分批 */
+        /** dream 第一阶段每批最多读的轮数，超过就分批；不大于 0 时启动失败 */
         private Integer dreamBatchRounds = 200;
 
         /** “忘掉X / 禁止X”的常见词表：消息以其中任一词开头即识别为遗忘指令 */

@@ -11,7 +11,7 @@
 
     <artifactId>agent-api</artifactId>
     <name>agent-api</name>
-    <description>agent 域 Feign 契约：管理面（模型/预设/授权/会话/消息/卡片/用量）</description>
+    <description>agent 域 Feign 契约：管理面（模型/预设/授权/会话/消息/卡片/用量）+ 记忆巡检触发（供 train-task 调用）</description>
 
     <dependencies>
         <dependency>

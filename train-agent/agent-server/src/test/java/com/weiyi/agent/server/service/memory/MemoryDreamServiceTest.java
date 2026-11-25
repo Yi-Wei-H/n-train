@@ -86,6 +86,14 @@ class MemoryDreamServiceTest {
     }
 
     @Test
+    @DisplayName("启动校验：每批读取条数为空或不大于 0 直接失败，不让 dream 静默不执行")
+    void batchRoundsCheckedOnStartup() {
+        assertDoesNotThrow(() -> MemoryDreamService.checkBatchRounds(200));
+        assertThrows(IllegalStateException.class, () -> MemoryDreamService.checkBatchRounds(0));
+        assertThrows(IllegalStateException.class, () -> MemoryDreamService.checkBatchRounds(null));
+    }
+
+    @Test
     @DisplayName("合并提炼结果：只有一批时原样交给重构阶段；空白的批次跳过")
     void mergeDistillates() {
         assertEquals("只有一批", MemoryDreamService.mergeDistillates(List.of("只有一批")));

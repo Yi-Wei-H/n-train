@@ -18,6 +18,7 @@ import com.weiyi.agent.server.entity.AMessage;
 import com.weiyi.agent.server.entity.AModel;
 import com.weiyi.agent.server.entity.AUserMemoryDeep;
 import com.weiyi.agent.server.service.conversation.AMessageService;
+import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
@@ -60,6 +61,18 @@ public class MemoryDreamService {
     private final MemoryNoteTools memoryNoteTools;
     private final DeepMemoryTools deepMemoryTools;
     private final AgentProperties agentProperties;
+
+    /** 启动时校验每批读取条数：不合法直接终止启动，否则 dream 每次都在提炼入口失败，却要等定时扫描入队后才暴露 */
+    @PostConstruct
+    void validateBatchRounds() {
+        checkBatchRounds(agentProperties.getMemory().getDreamBatchRounds());
+    }
+
+    static void checkBatchRounds(Integer batchRounds) {
+        if (batchRounds == null || batchRounds <= 0) {
+            throw new IllegalStateException("ntrain.agent.memory.dream-batch-rounds 必须大于 0");
+        }
+    }
 
     public void dream(Long userId, Long conversationId, Long messageId, Integer memoryEpoch) {
         taskLock.runLocked(userId, () -> {
