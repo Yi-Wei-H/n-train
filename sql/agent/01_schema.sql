@@ -355,10 +355,9 @@ COMMENT ON COLUMN a_ai_operation.consumed_at IS '确认令牌消费时间（CAS�
 COMMENT ON COLUMN a_ai_operation.expires_at IS '确认摘要失效时间（默认5分钟，独立计时）';
 COMMENT ON COLUMN a_ai_operation.execution_lease_until IS '执行租约到期时间（崩溃后恢复任务据此回收）';
 COMMENT ON COLUMN a_ai_operation.recovery_attempts IS '恢复任务已尝试次数';
+
 -- ---------------------------------------------------------------------
 -- 记忆笔记表：每账户一行，一篇 md 记近期可能需要的事与待验证的事，也是深记忆的候选。
--- 由记忆 AI 在笔记更新时整篇覆写；dream 也会改写（去掉已写进深记忆的条目、写回降级的条目）。
--- note_covered_id 为笔记整理位置：记忆任务只读 id 大于该位置且 memory_allowed = 1 的消息。
 -- ---------------------------------------------------------------------
 CREATE TABLE a_memory_note (
     user_id          BIGINT      NOT NULL,
@@ -381,7 +380,6 @@ COMMENT ON COLUMN a_memory_note.deleted IS '逻辑删除：仅注销数据清理
 
 -- ---------------------------------------------------------------------
 -- 深记忆表：每账户一行，一篇 md 记人物画像与确定的事（含近期已确定的变化）。
--- 仅 dream 可写，会话过程中不更新；dream_covered_id 为 dream 整理位置，与笔记位置各自独立。
 -- ---------------------------------------------------------------------
 CREATE TABLE a_user_memory_deep (
     user_id           BIGINT      NOT NULL,

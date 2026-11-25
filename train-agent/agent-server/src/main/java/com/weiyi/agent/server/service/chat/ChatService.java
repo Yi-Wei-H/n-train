@@ -49,6 +49,7 @@ import com.weiyi.common.core.trace.TraceIdSupport;
 import com.weiyi.agent.server.entity.ModelParams;
 import com.weiyi.common.core.util.BizAssert;
 import com.weiyi.common.core.util.JacksonUtil;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.metadata.Usage;
@@ -73,6 +74,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class ChatService {
 
     private final AUserModelService userModelService;
@@ -100,58 +102,6 @@ public class ChatService {
     private final OrderQueryTools orderQueryTools;
     private final AccountConversationService accountConversationService;
     private final ScheduledExecutorService titleProbeScheduler;
-
-    public ChatService(AUserModelService userModelService,
-                       AModelService modelService,
-                       AUsageLogService usageLogService,
-                       AConversationService conversationService,
-                       AQuickCardService quickCardService,
-                       AMessageService messageService,
-                       ConversationTitleService conversationTitleService,
-                       AgentProperties agentProperties,
-                       LlmProviderRegistry llmProviderRegistry,
-                       ThreadPoolTaskExecutor chatExecutor,
-                       PromptTemplates promptTemplates,
-                       PromptAssembler promptAssembler,
-                       ChatSecurityGuard chatSecurityGuard,
-                       MemoryCommandService memoryCommandService,
-                       MemoryService memoryService,
-                       MemoryDocumentService memoryDocumentService,
-                       ChatRoundPersistService chatRoundPersistService,
-                       IntentRouterService intentRouterService,
-                       WorkMemoryStore workMemoryStore,
-                       TicketQueryTools ticketQueryTools,
-                       PassengerTools passengerTools,
-                       PrepareTools prepareTools,
-                       OrderQueryTools orderQueryTools,
-                       AccountConversationService accountConversationService,
-                       ScheduledExecutorService titleProbeScheduler) {
-        this.userModelService = userModelService;
-        this.modelService = modelService;
-        this.usageLogService = usageLogService;
-        this.conversationService = conversationService;
-        this.quickCardService = quickCardService;
-        this.messageService = messageService;
-        this.conversationTitleService = conversationTitleService;
-        this.agentProperties = agentProperties;
-        this.llmProviderRegistry = llmProviderRegistry;
-        this.chatExecutor = chatExecutor;
-        this.promptTemplates = promptTemplates;
-        this.promptAssembler = promptAssembler;
-        this.chatSecurityGuard = chatSecurityGuard;
-        this.memoryCommandService = memoryCommandService;
-        this.memoryService = memoryService;
-        this.memoryDocumentService = memoryDocumentService;
-        this.chatRoundPersistService = chatRoundPersistService;
-        this.intentRouterService = intentRouterService;
-        this.workMemoryStore = workMemoryStore;
-        this.ticketQueryTools = ticketQueryTools;
-        this.passengerTools = passengerTools;
-        this.prepareTools = prepareTools;
-        this.orderQueryTools = orderQueryTools;
-        this.accountConversationService = accountConversationService;
-        this.titleProbeScheduler = titleProbeScheduler;
-    }
 
     /**
      * 交谈：请求线程只做校验、会话定位（账户指针/幂等回执/忙拒绝/翻篇）与首事件下发；
