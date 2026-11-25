@@ -4,6 +4,7 @@ import com.weiyi.agent.server.constant.AgentConstants;
 import com.weiyi.agent.server.constant.AgentMqConst;
 import com.weiyi.agent.server.entity.AMemoryTaskOutbox;
 import com.weiyi.agent.server.service.memory.MemoryTaskOutboxService;
+import com.weiyi.common.core.trace.TraceIdSupport;
 import com.weiyi.common.mq.core.MqSender;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,8 +28,11 @@ public class MemoryOutboxRelay {
     private final MemoryTaskOutboxService outboxService;
     private final MqSender mqSender;
 
-    @Scheduled(fixedDelay = 5000)
+    @Scheduled(fixedDelay = 1000 * 60 * 3)
     public void relay() {
+        // 这里的定时任务没有追踪标记
+        TraceIdSupport.bind(TraceIdSupport.generate());
+        log.info("定时处理记忆笔记任务开始");
         List<AMemoryTaskOutbox> pending = outboxService.scanPending(BATCH_LIMIT);
         for (AMemoryTaskOutbox task : pending) {
             Long messageId = parseMessageId(task.getRequestId());
@@ -43,6 +47,7 @@ public class MemoryOutboxRelay {
                 outboxService.markSendFailed(task.getId(), e.getMessage());
             }
         }
+        log.info("定时处理记忆笔记任务结束");
     }
 
     /** 任务类型 → 主题；记忆笔记的两种触发（常规更新、用户要求遗忘）走同一主题 */
