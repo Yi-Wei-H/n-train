@@ -4,33 +4,113 @@ import com.weiyi.agent.server.config.AgentProperties;
 import com.weiyi.agent.server.mapper.AMemoryNoteMapper;
 import com.weiyi.agent.server.mapper.AMessageMapper;
 import com.weiyi.agent.server.mapper.AUserMemoryDeepMapper;
+import com.weiyi.agent.server.req.AMemoryDocReq;
+import com.weiyi.common.core.exception.BusinessException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/** 记忆任务的笔记写入：任务作废不落库；没读到过记录走新建，读到过按版本覆写；影响行数为 0 即冲突 */
+/** 记忆任务的文档写入：任务作废不落库；没读到过记录走新建，读到过按版本覆写；影响行数为 0 即冲突；dream 收尾只在纪元有效时前移 */
 class MemoryDocumentServiceTest {
 
     private AMemoryNoteMapper noteMapper;
+    private AUserMemoryDeepMapper deepMapper;
     private MemoryService memoryService;
     private MemoryDocumentService service;
 
     @BeforeEach
     void setUp() {
         noteMapper = mock(AMemoryNoteMapper.class);
+        deepMapper = mock(AUserMemoryDeepMapper.class);
         memoryService = mock(MemoryService.class);
-        service = new MemoryDocumentService(noteMapper, mock(AUserMemoryDeepMapper.class),
+        service = new MemoryDocumentService(noteMapper, deepMapper,
                 mock(AMessageMapper.class), mock(MemoryTaskOutboxService.class), memoryService,
                 new MemoryCommandValidator(new AgentProperties()), new AgentProperties());
         when(memoryService.taskAlive(7L, 3)).thenReturn(true);
+    }
+
+    @Test
+    @DisplayName("dream 写入深记忆：任务纪元不一致或记忆已关闭不写入；没读到过记录走新建并记下模型，读到过按版本覆写")
+    void saveDeepByTask() {
+        when(memoryService.taskAlive(7L, 9)).thenReturn(false);
+        assertEquals(MemoryWriteResult.TASK_INVALID, service.saveDeepByTask(7L, "# 确定的事", 9, 2, 55L));
+        verify(deepMapper, never()).updateByVersion(anyLong(), any(), any(), any());
+
+        when(deepMapper.insertIfAbsent(7L, "# 确定的事", 55L)).thenReturn(1);
+        assertEquals(MemoryWriteResult.OK, service.saveDeepByTask(7L, "# 确定的事", 3, null, 55L));
+        verify(deepMapper, never()).updateByVersion(anyLong(), any(), any(), any());
+
+        when(deepMapper.updateByVersion(7L, "# 确定的事", 5, 55L)).thenReturn(1);
+        assertEquals(MemoryWriteResult.OK, service.saveDeepByTask(7L, "# 确定的事", 3, 5, 55L));
+        assertEquals(MemoryWriteResult.VERSION_CONFLICT, service.saveDeepByTask(7L, "# 确定的事", 3, 6, 55L));
+    }
+
+    @Test
+    @DisplayName("dream 收尾：纪元有效才前移整理位置并记成功时间；失效则不动（关闭期间两个位置都不动）")
+    void finishDream() {
+        assertTrue(service.finishDream(7L, 900L, 3));
+        verify(deepMapper).markDreamDone(7L, 900L);
+
+        when(memoryService.taskAlive(7L, 2)).thenReturn(false);
+        assertFalse(service.finishDream(7L, 900L, 2));
+        verify(deepMapper, times(1)).markDreamDone(anyLong(), anyLong());
+    }
+
+    @Test
+    @DisplayName("用户第一次编辑深记忆（没有记录）：新建后返回版本 0，拿它接着编辑能成功")
+    void updateDeepCreatesWithVersionZero() {
+        when(deepMapper.updateByVersion(7L, "# 新建", 0, null)).thenReturn(0);
+        when(deepMapper.insertIfAbsent(7L, "# 新建", null)).thenReturn(1);
+
+        assertEquals(0, service.updateDeep(7L, docReq("# 新建", 0)).getVersion());
+
+        when(deepMapper.updateByVersion(7L, "# 接着改", 0, null)).thenReturn(1);
+        assertEquals(1, service.updateDeep(7L, docReq("# 接着改", 0)).getVersion());
+    }
+
+    @Test
+    @DisplayName("用户编辑深记忆（已有记录）：版本一致返回版本 +1；版本过期、或以为是空的但记录已存在，都提示刷新")
+    void updateDeepVersionChecks() {
+        when(deepMapper.updateByVersion(7L, "# 改", 3, null)).thenReturn(1);
+        assertEquals(4, service.updateDeep(7L, docReq("# 改", 3)).getVersion());
+
+        when(deepMapper.updateByVersion(7L, "# 旧版本", 2, null)).thenReturn(0);
+        assertThrows(BusinessException.class, () -> service.updateDeep(7L, docReq("# 旧版本", 2)));
+        verify(deepMapper, never()).insertIfAbsent(anyLong(), any(), any());
+
+        when(deepMapper.updateByVersion(7L, "# 撞车", 0, null)).thenReturn(0);
+        when(deepMapper.insertIfAbsent(7L, "# 撞车", null)).thenReturn(0);
+        assertThrows(BusinessException.class, () -> service.updateDeep(7L, docReq("# 撞车", 0)));
+    }
+
+    @Test
+    @DisplayName("用户编辑记忆笔记：版本口径同深记忆——新建返回 0，覆写返回版本 +1")
+    void updateNoteVersions() {
+        when(noteMapper.updateByVersion(7L, "- 新建", 0, null)).thenReturn(0);
+        when(noteMapper.insertIfAbsent(7L, "- 新建", null)).thenReturn(1);
+        assertEquals(0, service.updateNote(7L, docReq("- 新建", 0)).getVersion());
+
+        when(noteMapper.updateByVersion(7L, "- 改", 5, null)).thenReturn(1);
+        assertEquals(6, service.updateNote(7L, docReq("- 改", 5)).getVersion());
+    }
+
+    private AMemoryDocReq docReq(String content, int version) {
+        AMemoryDocReq req = new AMemoryDocReq();
+        req.setContent(content);
+        req.setVersion(version);
+        return req;
     }
 
     @Test

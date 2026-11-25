@@ -97,33 +97,36 @@ public class MemoryDocumentService {
 
     // ---------------- 用户直接编辑 ----------------
 
-    /** 用户直接编辑深记忆（整篇 md）；版本与读到的版本不一致提示刷新 */
+    /**
+     * 用户直接编辑深记忆（整篇 md）；版本与读到的版本不一致提示刷新。
+     * 返回的版本可以直接用于下一次编辑：覆写是原版本 +1，新建的记录版本就是 0。
+     */
     @Transactional(rollbackFor = Exception.class)
     public AMemoryDocDTO updateDeep(Long userId, AMemoryDocReq req) {
         int max = agentProperties.getMemory().getDeepMaxLength();
         String text = normalizeDocument(req.getContent(), max, "深记忆");
         BizAssert.isTrue(req.getVersion() != null, ErrorCode.PARAM_ERROR, "版本不能为空");
-        int updated = deepMapper.updateByVersion(userId, text, req.getVersion(), null);
-        if (updated == 0 && req.getVersion() == 0) {
-            // 还没有记录且客户端看到的也是版本 0：新建；已有记录则上面已按版本比对，这里仍为 0 即冲突
-            updated = deepMapper.insertIfAbsent(userId, text, null);
+        if (deepMapper.updateByVersion(userId, text, req.getVersion(), null) > 0) {
+            return toDoc(text, req.getVersion() + 1, LocalDateTime.now(), max, null);
         }
-        BizAssert.isTrue(updated > 0, ErrorCode.DATA_CONFLICT, "深记忆已变更，请刷新后重试");
-        return toDoc(text, req.getVersion() + 1, LocalDateTime.now(), max, null);
+        // 还没有记录且客户端看到的也是版本 0：新建；已有记录则上面已按版本比对，这里建不出来即冲突
+        boolean created = req.getVersion() == 0 && deepMapper.insertIfAbsent(userId, text, null) > 0;
+        BizAssert.isTrue(created, ErrorCode.DATA_CONFLICT, "深记忆已变更，请刷新后重试");
+        return toDoc(text, 0, LocalDateTime.now(), max, null);
     }
 
-    /** 用户直接编辑记忆笔记（整篇 md）；版本与读到的版本不一致提示刷新 */
+    /** 用户直接编辑记忆笔记（整篇 md）；版本与读到的版本不一致提示刷新。返回的版本口径同 updateDeep */
     @Transactional(rollbackFor = Exception.class)
     public AMemoryDocDTO updateNote(Long userId, AMemoryDocReq req) {
         int max = agentProperties.getMemory().getNoteMaxLength();
         String text = normalizeDocument(req.getContent(), max, "记忆笔记");
         BizAssert.isTrue(req.getVersion() != null, ErrorCode.PARAM_ERROR, "版本不能为空");
-        int updated = noteMapper.updateByVersion(userId, text, req.getVersion(), null);
-        if (updated == 0 && req.getVersion() == 0) {
-            updated = noteMapper.insertIfAbsent(userId, text, null);
+        if (noteMapper.updateByVersion(userId, text, req.getVersion(), null) > 0) {
+            return toDoc(text, req.getVersion() + 1, LocalDateTime.now(), max, null);
         }
-        BizAssert.isTrue(updated > 0, ErrorCode.DATA_CONFLICT, "记忆笔记已变更，请刷新后重试");
-        return toDoc(text, req.getVersion() + 1, LocalDateTime.now(), max, null);
+        boolean created = req.getVersion() == 0 && noteMapper.insertIfAbsent(userId, text, null) > 0;
+        BizAssert.isTrue(created, ErrorCode.DATA_CONFLICT, "记忆笔记已变更，请刷新后重试");
+        return toDoc(text, 0, LocalDateTime.now(), max, null);
     }
 
     /**
@@ -206,6 +209,40 @@ public class MemoryDocumentService {
                 ? noteMapper.insertIfAbsent(userId, content, coveredTo)
                 : noteMapper.updateByVersion(userId, content, expectedVersion, coveredTo);
         return updated > 0 ? MemoryWriteResult.OK : MemoryWriteResult.VERSION_CONFLICT;
+    }
+
+    // ---------------- dream 写入与收尾 ----------------
+
+    /**
+     * dream 覆写深记忆（一条语句）：正文整篇替换，dream 整理位置不动（收尾时单独前移）。
+     * 写入前复核任务纪元——用户在模型调用期间关闭或清空记忆，这次写入不得落地。
+     *
+     * @param expectedVersion 记忆 AI 读到的那一版，没读到过记录传 null；与库中不一致即冲突
+     * @param modelId         写入这份深记忆的记忆 AI 模型
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public MemoryWriteResult saveDeepByTask(Long userId, String content, Integer memoryEpoch,
+                                            Integer expectedVersion, Long modelId) {
+        if (!memoryService.taskAlive(userId, memoryEpoch)) {
+            return MemoryWriteResult.TASK_INVALID;
+        }
+        int updated = expectedVersion == null
+                ? deepMapper.insertIfAbsent(userId, content, modelId)
+                : deepMapper.updateByVersion(userId, content, expectedVersion, modelId);
+        return updated > 0 ? MemoryWriteResult.OK : MemoryWriteResult.VERSION_CONFLICT;
+    }
+
+    /**
+     * dream 收尾：dream 整理位置前移到 coveredTo，并记下成功时间；没有深记忆记录则建记录。
+     * 纪元不一致（dream 期间用户关闭或清空了记忆）则什么都不动——关闭期间两个位置都不前移。返回是否生效。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean finishDream(Long userId, Long coveredTo, Integer memoryEpoch) {
+        if (!memoryService.taskAlive(userId, memoryEpoch)) {
+            return false;
+        }
+        deepMapper.markDreamDone(userId, coveredTo);
+        return true;
     }
 
     // ---------------- 内部 ----------------

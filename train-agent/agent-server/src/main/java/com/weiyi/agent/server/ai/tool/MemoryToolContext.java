@@ -5,7 +5,8 @@ import org.springframework.ai.chat.model.ToolContext;
 /**
  * 记忆任务的会话上下文：记忆 AI 发起调用时经 toolContext 传给记忆工具，由框架注入、不进模型 schema。
  * 账户身份只从这里取，模型无法伪造身份或操作他人记忆；同时承载一次调用的会话态——
- * 模型当前掌握的文档版本（乐观锁比对基准）、本次读到的整理位置、长度骤减是否已复核、工具是否出过错。
+ * 模型当前掌握的文档版本（乐观锁比对基准）、本次读到的整理位置、各文档是否提交过 / 是否写入成功、
+ * 长度骤减是否已复核、工具是否出过错。
  * 一次模型调用创建一个实例，不跨调用共享。
  */
 public final class MemoryToolContext {
@@ -21,6 +22,9 @@ public final class MemoryToolContext {
     /** 笔记更新：本次读到的最后一条可分析消息，写入新笔记时整理位置前移到它；dream 为 null */
     private final Long noteCoveredTo;
 
+    /** 本次调用使用的文字模型，写入深记忆时记到记录上 */
+    private Long modelId;
+
     /** 模型当前掌握的笔记版本，null=它读到的是"没有笔记" */
     private Integer noteVersion;
 
@@ -30,7 +34,13 @@ public final class MemoryToolContext {
     /** 长度骤减复核只做一次：触发过之后同一次 dream 不再比较长度 */
     private boolean shrinkReviewed;
 
+    /** 模型是否提交过记忆笔记（不论那次有没有写入） */
+    private boolean noteWriteAttempted;
+
     private boolean noteWritten;
+
+    /** 模型是否提交过深记忆（不论那次有没有写入） */
+    private boolean deepWriteAttempted;
 
     private boolean deepWritten;
 
@@ -62,6 +72,14 @@ public final class MemoryToolContext {
 
     public Long getNoteCoveredTo() {
         return noteCoveredTo;
+    }
+
+    public Long getModelId() {
+        return modelId;
+    }
+
+    public void setModelId(Long modelId) {
+        this.modelId = modelId;
     }
 
     public Integer getNoteVersion() {
@@ -96,12 +114,28 @@ public final class MemoryToolContext {
         this.noteWritten = true;
     }
 
+    public boolean isNoteWriteAttempted() {
+        return noteWriteAttempted;
+    }
+
+    public void markNoteWriteAttempted() {
+        this.noteWriteAttempted = true;
+    }
+
     public boolean isDeepWritten() {
         return deepWritten;
     }
 
     public void markDeepWritten() {
         this.deepWritten = true;
+    }
+
+    public boolean isDeepWriteAttempted() {
+        return deepWriteAttempted;
+    }
+
+    public void markDeepWriteAttempted() {
+        this.deepWriteAttempted = true;
     }
 
     public boolean isToolFailed() {

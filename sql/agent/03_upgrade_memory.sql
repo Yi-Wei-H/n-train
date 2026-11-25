@@ -17,7 +17,7 @@ BEGIN;
 ALTER TABLE a_message ADD COLUMN IF NOT EXISTS memory_allowed SMALLINT NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_msg_memory ON a_message (memory_allowed, id);
 
-COMMENT ON COLUMN a_message.memory_allowed IS '记忆标记：1落库时记忆开启（允许被整理）0不允许（关闭期间的轮次任何记忆任务都读不到）；默认0，历史消息不进入记忆';
+COMMENT ON COLUMN a_message.memory_allowed IS '记忆标记：1落库时记忆开启；0不允许；默认0，历史消息不进入记忆';
 
 -- ---------------------------------------------------------------------
 -- 2. 记忆笔记表、深记忆表（结构同 01_schema.sql）
@@ -64,5 +64,30 @@ UPDATE a_memory_task_outbox
 -- ---------------------------------------------------------------------
 DROP TABLE IF EXISTS a_user_memory_audit;
 DROP TABLE IF EXISTS a_user_memory;
+
+-- ---------------------------------------------------------------------
+-- 6. 注释与 01_schema.sql 对齐：两张新表补上注释，任务表与设置表里还在说提炼、摘要的注释改掉
+-- ---------------------------------------------------------------------
+COMMENT ON TABLE a_memory_note IS '记忆笔记表（属于账户不属于会话，会话归档不影响）';
+COMMENT ON COLUMN a_memory_note.content IS '记忆笔记 md：每条带记录时间、状态、依据，具体格式由记忆 AI 决定';
+COMMENT ON COLUMN a_memory_note.note_covered_id IS '笔记已整理到的消息 id（指针）：笔记更新成功后移到本次读到的最后一条可分析消息';
+COMMENT ON COLUMN a_memory_note.pending_rounds IS '可分析且未触发的用户轮数：随消息落库加一，达到更新轮数并入队后清零';
+COMMENT ON COLUMN a_memory_note.version IS '乐观锁版本，记忆任务与用户编辑防旧写';
+COMMENT ON COLUMN a_memory_note.deleted IS '逻辑删除：仅注销数据清理置 1';
+
+COMMENT ON TABLE a_user_memory_deep IS '深记忆表（每账户一篇，仅 dream 写入）';
+COMMENT ON COLUMN a_user_memory_deep.content IS '深记忆 md：人物画像 + 确定的事，不出现不确定的内容';
+COMMENT ON COLUMN a_user_memory_deep.dream_covered_id IS 'dream 已整理到的消息 id（指针）：dream 成功后移到本次读到的最后一条可分析消息';
+COMMENT ON COLUMN a_user_memory_deep.last_dream_at IS '上次 dream 成功时间（同一账户两次 dream 最小间隔的计时锚点）';
+COMMENT ON COLUMN a_user_memory_deep.dream_model_id IS '最近一次写入深记忆的记忆 AI 模型，可与聊天模型不同';
+COMMENT ON COLUMN a_user_memory_deep.version IS '乐观锁版本，dream 与用户编辑防旧写';
+
+COMMENT ON TABLE a_memory_task_outbox IS '记忆任务Outbox表（笔记更新/dream）';
+COMMENT ON COLUMN a_memory_task_outbox.task_type IS '任务类型：MEMORY_NOTE_UPDATE笔记更新/MEMORY_DREAM深记忆整理';
+COMMENT ON COLUMN a_memory_task_outbox.memory_epoch IS '入队时记忆纪元，消费与写入前比对，不一致则放弃';
+COMMENT ON COLUMN a_memory_task_outbox.payload IS '最小任务数据JSON（消息id），消费端按 userId 回查已落库内容';
+
+COMMENT ON COLUMN a_user_memory_setting.enabled IS '总开关：1开启 2关闭（关闭不整理不注入，已有内容保留）';
+COMMENT ON COLUMN a_user_memory_setting.memory_epoch IS '记忆纪元：清空/关闭时递增，入队时不一致的记忆任务放弃';
 
 COMMIT;

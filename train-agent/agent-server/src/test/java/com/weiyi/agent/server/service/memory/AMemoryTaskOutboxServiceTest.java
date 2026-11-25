@@ -131,6 +131,29 @@ class AMemoryTaskOutboxServiceTest {
     }
 
     @Test
+    @DisplayName("dream 入队：同键任务未完成则跳过，已完成则重新打开（上次可能没读完，剩余部分要能再执行）")
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void testEnqueueDreamReopensConsumed() {
+        when(outboxMapper.selectOne(any())).thenReturn(task(AgentConstants.MEMORY_TASK_PENDING));
+        assertFalse(outboxService.enqueueDream(7L, 10L, 900L, 3));
+        verify(outboxMapper, never()).update(any(), any(Wrapper.class));
+
+        AMemoryTaskOutbox done = task(AgentConstants.MEMORY_TASK_CONSUMED);
+        done.setId(66L);
+        when(outboxMapper.selectOne(any())).thenReturn(done);
+        when(outboxMapper.update(any(), any(Wrapper.class))).thenReturn(1);
+        assertTrue(outboxService.enqueueDream(7L, 10L, 900L, 4));
+
+        ArgumentCaptor<Wrapper<AMemoryTaskOutbox>> captor = ArgumentCaptor.forClass((Class) Wrapper.class);
+        verify(outboxMapper).update(any(), captor.capture());
+        AbstractWrapper<AMemoryTaskOutbox, ?, ?> wrapper = (AbstractWrapper<AMemoryTaskOutbox, ?, ?>) captor.getValue();
+        assertTrue(wrapper.getSqlSegment().toUpperCase().contains("STATUS ="), "重开时以读到的状态为条件：" + wrapper.getSqlSegment());
+        assertTrue(wrapper.getParamNameValuePairs().containsValue(AgentConstants.MEMORY_TASK_CONSUMED));
+        assertTrue(wrapper.getParamNameValuePairs().containsValue(AgentConstants.MEMORY_TASK_PENDING));
+        verify(outboxMapper, never()).insert(any(AMemoryTaskOutbox.class));
+    }
+
+    @Test
     @DisplayName("入队：并发下唯一键冲突按跳过处理")
     void testEnqueueDuplicateKeySkipped() {
         when(outboxMapper.selectOne(any())).thenReturn(null);

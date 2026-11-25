@@ -251,7 +251,7 @@ COMMENT ON COLUMN a_message.tools IS '本轮调用的工具清单（JSON 数组�
 COMMENT ON COLUMN a_message.chat_model_id IS '文字模型ID';
 COMMENT ON COLUMN a_message.usage_log_id IS '关联用量流水ID（a_usage_log.id，token 用量记录在用量表）';
 COMMENT ON COLUMN a_message.refs IS 'RAG引用溯源';
-COMMENT ON COLUMN a_message.memory_allowed IS '记忆标记：1落库时记忆开启（允许被整理）0不允许（关闭期间的轮次任何记忆任务都读不到）；默认0，历史消息不进入记忆';
+COMMENT ON COLUMN a_message.memory_allowed IS '记忆标记：1落库时记忆开启；0不允许；默认0，历史消息不进入记忆';
 
 -- ---------------------------------------------------------------------
 -- 便捷卡片表：聊天输入框上方的快捷提问卡片（点击即发送固定提示词）

@@ -17,7 +17,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 记忆任务 Outbox：入队与触发它的那次落库同事务（不丢任务）；Relay 投递失败退避重试；消费幂等回写。
+ * 记忆任务 Outbox：笔记更新任务与触发它的那次落库同事务（不丢任务），dream 任务由定时扫描入队；
+ * Relay 投递失败退避重试；消费幂等回写。
  */
 @Slf4j
 @Service
@@ -37,11 +38,26 @@ public class MemoryTaskOutboxService {
 
     /**
      * 入队：requestId = 任务前缀 + 消息 id，与 task_type 组成唯一键，同一轮消息的同种任务不重复入队。
-     * 同一任务此前已最终失败则重新打开（dream 失败后位置不动，等下次扫描重试）；
-     * 未完成的或已完成的直接跳过。返回是否真正入队。
+     * 同一任务此前已最终失败则重新打开；未完成的或已完成的直接跳过。返回是否真正入队。
      * 并发重复只可能来自多实例同时扫描，那条路径没有外层事务，唯一键冲突按跳过处理。
      */
     public boolean enqueue(Long userId, Long conversationId, Long messageId, String taskType, Integer memoryEpoch) {
+        return enqueue(userId, conversationId, messageId, taskType, memoryEpoch, false);
+    }
+
+    /**
+     * dream 任务入队（定时扫描调用）。与一般入队的区别：已完成的同键任务也重新打开——
+     * 一次 dream 可能没读完全部消息（整理位置只走到读到的地方），下次扫描按同一个最新消息 id 再次命中时，要能再执行一次。
+     */
+    public boolean enqueueDream(Long userId, Long conversationId, Long messageId, Integer memoryEpoch) {
+        return enqueue(userId, conversationId, messageId, AgentConstants.MEMORY_TASK_DREAM, memoryEpoch, true);
+    }
+
+    /**
+     * @param reopenDone 同键任务已完成时是否重新打开
+     */
+    private boolean enqueue(Long userId, Long conversationId, Long messageId, String taskType,
+                            Integer memoryEpoch, boolean reopenDone) {
         String requestId = requestId(taskType, messageId);
         String payload = JacksonUtil.toJson(eventOf(null, userId, conversationId, messageId, taskType, memoryEpoch));
         AMemoryTaskOutbox existing = outboxMapper.selectOne(Wrappers.<AMemoryTaskOutbox>lambdaQuery()
@@ -49,10 +65,13 @@ public class MemoryTaskOutboxService {
                 .eq(AMemoryTaskOutbox::getRequestId, requestId)
                 .eq(AMemoryTaskOutbox::getTaskType, taskType));
         if (existing != null) {
-            return existing.getStatus() == AgentConstants.MEMORY_TASK_FAILED && outboxMapper.update(null,
+            boolean reopen = existing.getStatus() == AgentConstants.MEMORY_TASK_FAILED
+                    || reopenDone && existing.getStatus() == AgentConstants.MEMORY_TASK_CONSUMED;
+            // 状态带回读到的值作条件：多实例同时重开同一条时只有一方生效
+            return reopen && outboxMapper.update(null,
                     Wrappers.<AMemoryTaskOutbox>lambdaUpdate()
                             .eq(AMemoryTaskOutbox::getId, existing.getId())
-                            .eq(AMemoryTaskOutbox::getStatus, AgentConstants.MEMORY_TASK_FAILED)
+                            .eq(AMemoryTaskOutbox::getStatus, existing.getStatus())
                             .set(AMemoryTaskOutbox::getStatus, AgentConstants.MEMORY_TASK_PENDING)
                             .set(AMemoryTaskOutbox::getAttempts, 0)
                             .set(AMemoryTaskOutbox::getNextRetryAt, null)

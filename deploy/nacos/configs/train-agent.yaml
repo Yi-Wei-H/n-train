@@ -81,6 +81,10 @@ ntrain:
       title-naming-user: classpath:prompts/title-naming-user.st
       memory-note-update-system: classpath:prompts/memory-note-update-system.st
       memory-note-update-user: classpath:prompts/memory-note-update-user.st
+      memory-dream-distill-system: classpath:prompts/memory-dream-distill-system.st
+      memory-dream-distill-user: classpath:prompts/memory-dream-distill-user.st
+      memory-dream-restructure-system: classpath:prompts/memory-dream-restructure-system.st
+      memory-dream-restructure-user: classpath:prompts/memory-dream-restructure-user.st
       rag-system: classpath:prompts/rag-system.st
       rag-user: classpath:prompts/rag-user.st
     # 输入与内容安全：词表默认在代码（随安全评审发版），Nacos 仅可覆盖；高危词命中拒绝、敏感词命中固定安全回复

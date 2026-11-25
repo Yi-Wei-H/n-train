@@ -36,6 +36,10 @@ public class PromptTemplates {
             Map.entry("deepMemory", "冒烟"),
             Map.entry("newRounds", "冒烟"),
             Map.entry("triggerNote", "冒烟"),
+            Map.entry("memoryNote", "冒烟"),
+            Map.entry("batchInfo", "冒烟"),
+            Map.entry("distillate", "冒烟"),
+            Map.entry("deepMaxLength", 1500),
             Map.entry("knowledgeSegments", "冒烟"));
 
     private final AgentProperties agentProperties;

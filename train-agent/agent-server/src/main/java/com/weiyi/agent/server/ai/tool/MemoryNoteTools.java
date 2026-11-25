@@ -47,6 +47,7 @@ public class MemoryNoteTools {
             @ToolParam(description = "新的记忆笔记全文（Markdown）") String content,
             ToolContext toolContext) {
         MemoryToolContext ctx = MemoryToolContext.from(toolContext);
+        ctx.markNoteWriteAttempted();
         int max = agentProperties.getMemory().getNoteMaxLength();
         if (content == null) {
             return MemoryToolResults.render("未写入：内容不能为空。要清空笔记请提交空字符串。");

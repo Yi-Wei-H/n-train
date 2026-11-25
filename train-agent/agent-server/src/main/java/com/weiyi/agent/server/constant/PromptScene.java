@@ -33,6 +33,12 @@ public enum PromptScene {
     /** 记忆笔记更新（记忆 AI + 记忆笔记工具） */
     MEMORY_NOTE_UPDATE("memory-note-update"),
 
+    /** dream 第一阶段：从新增对话提炼记忆点（纯文本调用，不读旧深记忆、不挂工具） */
+    MEMORY_DREAM_DISTILL("memory-dream-distill"),
+
+    /** dream 第二阶段：结合提炼结果与旧深记忆重构深记忆（记忆 AI + 记忆笔记工具 + 深记忆工具） */
+    MEMORY_DREAM_RESTRUCTURE("memory-dream-restructure"),
+
     /** 知识问答分支（知识库检索接入后启用） */
     RAG("rag");
 

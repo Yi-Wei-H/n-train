@@ -71,9 +71,19 @@ class MemoryNoteToolsTest {
         String result = tools.write("- 偏好靠窗", toolContext);
 
         assertTrue(result.contains("已写入记忆笔记"));
+        assertTrue(ctx.isNoteWriteAttempted());
         assertTrue(ctx.isNoteWritten());
         assertEquals(3, ctx.getNoteVersion());
         assertFalse(ctx.isToolFailed());
+    }
+
+    @Test
+    @DisplayName("提交过就算提交过：被拒收的提交也记为已提交、未写入，dream 据此不让深记忆越过笔记")
+    void rejectedWriteStillCountsAsAttempt() {
+        tools.write("长".repeat(NOTE_MAX + 1), toolContext);
+
+        assertTrue(ctx.isNoteWriteAttempted());
+        assertFalse(ctx.isNoteWritten());
     }
 
     @Test
