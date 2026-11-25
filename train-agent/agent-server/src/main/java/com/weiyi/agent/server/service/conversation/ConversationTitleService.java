@@ -78,9 +78,10 @@ public class ConversationTitleService {
      * 否则置 GENERATING 并投递 MQ，事件携带首条输入快照——消费不依赖本轮消息落库。
      * 短输入清洗后为空（纯符号等）保持占位；投递失败仅告警，不影响主流程。
      *
+     * @param memoryAllowed 用户发送首轮时记忆是否开启：标题轮是这一轮附带落库的，记忆标记跟随这一轮
      * @return 标题是否已在请求线程处理完毕（直落定稿或保持占位）——为 true 时无需流内探测
      */
-    public boolean onFirstRound(Long conversationId, String firstInput) {
+    public boolean onFirstRound(Long conversationId, String firstInput, boolean memoryAllowed) {
         String trimmed = firstInput == null ? "" : firstInput.strip();
         if (trimmed.length() <= DIRECT_TITLE_MAX_INPUT) {
             String title = OutputSafety.cleanTitle(trimmed, TITLE_MAX_LENGTH);
@@ -95,6 +96,7 @@ public class ConversationTitleService {
         ConversationTitleEvent event = new ConversationTitleEvent();
         event.setConversationId(conversationId);
         event.setFirstInput(trimmed);
+        event.setMemoryAllowed(memoryAllowed);
         mqSender.sendQuietly(AgentMqConst.TOPIC_CONVERSATION_TITLE, null,
                 String.valueOf(conversationId), event);
         return false;
@@ -106,22 +108,26 @@ public class ConversationTitleService {
     }
 
     /** MQ 消费入口：素材取自事件携带的首条输入快照；标题已生成（重复消费）时静默跳过，CAS 保证不覆盖已有标题 */
-    public void generate(Long conversationId, String firstInput) {
+    public void generate(Long conversationId, String firstInput, boolean memoryAllowed) {
         AConversation conversation = conversationService.getById(conversationId);
         if (!AgentConstants.CONVERSATION_TITLE_PLACEHOLDER.equals(conversation.getTitle())) {
             log.info("[mq] 会话 {} 标题已生成，跳过", conversationId);
             return;
         }
-        doGenerate(conversation, firstInput, false);
+        doGenerate(conversation, firstInput, memoryAllowed, false);
     }
 
-    /** 重新生成标题（同步接口）：素材自行落库回查，直接覆盖、不受占位值限制 */
+    /** 重新生成标题（同步接口）：素材自行落库回查，直接覆盖、不受占位值限制；记忆标记跟随首条用户轮 */
     public String regenerate(Long conversationId) {
         AConversation conversation = conversationService.getById(conversationId);
-        return doGenerate(conversation, firstInputSnapshot(conversationId), true);
+        AMessage firstRound = messageService.firstUserRound(conversationId);
+        boolean memoryAllowed = firstRound != null
+                && Integer.valueOf(AgentConstants.MEMORY_ALLOWED_ON).equals(firstRound.getMemoryAllowed());
+        return doGenerate(conversation, firstInputSnapshot(firstRound), memoryAllowed, true);
     }
 
-    private String doGenerate(AConversation conversation, String firstInput, boolean overwrite) {
+    private String doGenerate(AConversation conversation, String firstInput, boolean memoryAllowed,
+                              boolean overwrite) {
         Long modelId = conversation.getChatModelId() != null
                 ? conversation.getChatModelId() : modelService.getCurrentModel().getId();
         long start = System.currentTimeMillis();
@@ -153,7 +159,7 @@ public class ConversationTitleService {
             log.warn("会话 {} 标题生成为空，保持占位待下轮自愈", conversation.getId());
             return conversation.getTitle();
         }
-        saveSystemRound(conversation.getId(), title, modelId, usageLogId);
+        saveSystemRound(conversation.getId(), title, modelId, usageLogId, memoryAllowed);
         boolean updated = overwrite
                 ? conversationService.updateTitle(conversation.getId(), title)
                 : conversationService.updateTitleIfPlaceholder(conversation.getId(), title);
@@ -162,8 +168,7 @@ public class ConversationTitleService {
     }
 
     /** 重新生成接口的素材：落库回查首条用户输入快照——卡片轮取用户可见卡片名（卡片已删回退原文），文本轮取原文 */
-    private String firstInputSnapshot(Long conversationId) {
-        AMessage firstRound = messageService.firstUserRound(conversationId);
+    private String firstInputSnapshot(AMessage firstRound) {
         if (firstRound == null) {
             return "";
         }
@@ -176,14 +181,16 @@ public class ConversationTitleService {
         return firstRound.modelContent() == null ? "" : firstRound.modelContent();
     }
 
-    /** 系统触发的调用记为额外一轮：role=system、reply=标题，关联本轮用量 */
-    private void saveSystemRound(Long conversationId, String title, Long modelId, Long usageLogId) {
+    /** 系统触发的调用记为额外一轮：role=system、reply=标题，关联本轮用量；记忆标记跟随所属的用户轮，但不计入轮数 */
+    private void saveSystemRound(Long conversationId, String title, Long modelId, Long usageLogId,
+                                 boolean memoryAllowed) {
         AMessageReq req = new AMessageReq();
         req.setConversationId(conversationId);
         req.setRole(AgentConstants.MESSAGE_ROLE_SYSTEM);
         req.setReply(title);
         req.setChatModelId(modelId);
         req.setUsageLogId(usageLogId);
+        req.setMemoryAllowed(memoryAllowed);
         messageService.create(req);
     }
 

@@ -123,25 +123,13 @@ public class AConversationService {
                 .set(AConversation::getUpdatedAt, LocalDateTime.now())) > 0;
     }
 
-    /** 轮数聚合 +1（消息写入链路事务内调用），返回更新后的轮数（摘要任务触发依据） */
-    public int incrementMessageCount(Long id) {
+    /** 轮数聚合 +1 并刷新最近消息时间（消息写入链路事务内调用） */
+    public void incrementMessageCount(Long id) {
         conversationMapper.update(null, Wrappers.<AConversation>lambdaUpdate()
                 .eq(AConversation::getId, id)
                 .setSql("message_count = message_count + 1")
                 .set(AConversation::getLastMessageAt, LocalDateTime.now())
                 .set(AConversation::getUpdatedAt, LocalDateTime.now()));
-        return conversationMapper.selectById(id).getMessageCount();
-    }
-
-    /** 摘要水位 CAS 写入：仅当新水位大于已覆盖水位（或尚未生成摘要）才生效，防旧任务回退覆盖 */
-    public boolean updateSummaryIfNewer(Long id, Long watermarkMessageId, String summary) {
-        return conversationMapper.update(null, Wrappers.<AConversation>lambdaUpdate()
-                .eq(AConversation::getId, id)
-                .and(w -> w.isNull(AConversation::getSummaryMessageId)
-                        .or().lt(AConversation::getSummaryMessageId, watermarkMessageId))
-                .set(AConversation::getSummary, summary)
-                .set(AConversation::getSummaryMessageId, watermarkMessageId)
-                .set(AConversation::getUpdatedAt, LocalDateTime.now())) > 0;
     }
 
     public AConversation getById(Long id) {

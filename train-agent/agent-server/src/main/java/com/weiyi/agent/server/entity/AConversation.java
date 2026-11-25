@@ -39,12 +39,6 @@ public class AConversation extends BaseTimeEntity{
     /** 标题任务首次触发时间（每会话只触发一次） */
     private LocalDateTime titleTriggeredAt;
 
-    /** 当前会话压缩摘要（不跨会话，异步任务写入；新会话不继承） */
-    private String summary;
-
-    /** 摘要覆盖到的消息水位（异步任务写入前校验不后退） */
-    private Long summaryMessageId;
-
     /** 状态：1正常 2归档 */
     private Integer status;
 

@@ -31,9 +31,7 @@ public class MemoryTaskOutboxService {
     private static final Map<String, String> REQUEST_PREFIX = Map.of(
             AgentConstants.MEMORY_TASK_NOTE_UPDATE, "N-",
             AgentConstants.MEMORY_TASK_NOTE_FORGET, "F-",
-            AgentConstants.MEMORY_TASK_DREAM, "D-",
-            AgentConstants.MEMORY_TASK_EXTRACTION, "E-",
-            AgentConstants.MEMORY_TASK_SUMMARY, "S-");
+            AgentConstants.MEMORY_TASK_DREAM, "D-");
 
     private final AMemoryTaskOutboxMapper outboxMapper;
 

@@ -46,11 +46,10 @@ class MemoryCommandValidatorTest {
     }
 
     @Test
-    @DisplayName("超长内容拒绝；分类枚举校验")
-    void lengthAndCategory() {
+    @DisplayName("单条正文超长拒绝（整篇文档不走这条限制）")
+    void singleItemLength() {
         assertThrows(BusinessException.class, () -> validator.validateContent("长".repeat(201)));
-        assertThrows(BusinessException.class, () -> validator.validateCategory("UNKNOWN"));
-        assertDoesNotThrow(() -> validator.validateCategory("TRAVEL_PREFERENCE"));
+        assertDoesNotThrow(() -> validator.validateContent("长".repeat(200)));
     }
 
     @Test

@@ -32,7 +32,8 @@ public class ConversationTitleConsumer extends TraceIdMqListener {
     protected void handle(MessageExt message) {
         ConversationTitleEvent event = JacksonUtil.fromJson(bodyOf(message), ConversationTitleEvent.class);
         try {
-            conversationTitleService.generate(event.getConversationId(), event.getFirstInput());
+            conversationTitleService.generate(event.getConversationId(), event.getFirstInput(),
+                    event.isMemoryAllowed());
         } catch (Exception e) {
             if (message.getReconsumeTimes() >= MAX_RECONSUME) {
                 log.warn("[mq] 会话 {} 标题生成连续 {} 次失败，放弃（可手动重新生成）：{}",

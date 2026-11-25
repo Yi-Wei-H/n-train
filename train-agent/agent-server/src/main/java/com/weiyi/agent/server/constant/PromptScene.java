@@ -30,12 +30,6 @@ public enum PromptScene {
     /** 首次标题生成（仅凭首条输入快照） */
     TITLE_NAMING("title-naming"),
 
-    /** 长期记忆提炼（结构化输出） */
-    MEMORY_EXTRACTION("memory-extraction"),
-
-    /** 会话摘要压缩 */
-    CONVERSATION_SUMMARY("conversation-summary"),
-
     /** 记忆笔记更新（记忆 AI + 记忆笔记工具） */
     MEMORY_NOTE_UPDATE("memory-note-update"),
 

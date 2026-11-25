@@ -12,4 +12,7 @@ public class ConversationTitleEvent implements Serializable {
 
     /** 首条输入快照：卡片轮为用户可见卡片名，文本轮为用户原文 */
     private String firstInput;
+
+    /** 用户发送首轮时记忆是否开启：标题轮落库时的记忆标记跟随这一轮 */
+    private boolean memoryAllowed;
 }

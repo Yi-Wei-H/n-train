@@ -1,6 +1,8 @@
 package com.weiyi.agent.server.service.memory;
 
+import com.weiyi.agent.server.config.AgentProperties;
 import com.weiyi.agent.server.mapper.AMemoryNoteMapper;
+import com.weiyi.agent.server.mapper.AMessageMapper;
 import com.weiyi.agent.server.mapper.AUserMemoryDeepMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -25,7 +27,9 @@ class MemoryDocumentServiceTest {
     void setUp() {
         noteMapper = mock(AMemoryNoteMapper.class);
         memoryService = mock(MemoryService.class);
-        service = new MemoryDocumentService(noteMapper, mock(AUserMemoryDeepMapper.class), memoryService);
+        service = new MemoryDocumentService(noteMapper, mock(AUserMemoryDeepMapper.class),
+                mock(AMessageMapper.class), mock(MemoryTaskOutboxService.class), memoryService,
+                new MemoryCommandValidator(new AgentProperties()), new AgentProperties());
         when(memoryService.taskAlive(7L, 3)).thenReturn(true);
     }
 

@@ -2,6 +2,8 @@ package com.weiyi.agent.server.service.chat;
 import com.weiyi.agent.server.service.AUsageLogService;
 import com.weiyi.agent.server.service.AQuickCardService;
 import com.weiyi.agent.server.service.conversation.AMessageService;
+import com.weiyi.agent.server.service.memory.MemoryCommandService;
+import com.weiyi.agent.server.service.memory.MemoryDocumentService;
 import com.weiyi.agent.server.service.memory.MemoryService;
 import com.weiyi.agent.server.service.conversation.ConversationTitleService;
 import com.weiyi.agent.server.service.conversation.AccountConversationService;
@@ -88,6 +90,7 @@ public class ChatService {
     private final ChatSecurityGuard chatSecurityGuard;
     private final MemoryCommandService memoryCommandService;
     private final MemoryService memoryService;
+    private final MemoryDocumentService memoryDocumentService;
     private final ChatRoundPersistService chatRoundPersistService;
     private final IntentRouterService intentRouterService;
     private final WorkMemoryStore workMemoryStore;
@@ -113,6 +116,7 @@ public class ChatService {
                        ChatSecurityGuard chatSecurityGuard,
                        MemoryCommandService memoryCommandService,
                        MemoryService memoryService,
+                       MemoryDocumentService memoryDocumentService,
                        ChatRoundPersistService chatRoundPersistService,
                        IntentRouterService intentRouterService,
                        WorkMemoryStore workMemoryStore,
@@ -137,6 +141,7 @@ public class ChatService {
         this.chatSecurityGuard = chatSecurityGuard;
         this.memoryCommandService = memoryCommandService;
         this.memoryService = memoryService;
+        this.memoryDocumentService = memoryDocumentService;
         this.chatRoundPersistService = chatRoundPersistService;
         this.intentRouterService = intentRouterService;
         this.workMemoryStore = workMemoryStore;
@@ -200,12 +205,15 @@ public class ChatService {
                 .locateForSend(userId, clientRequestId, currentModel.getId());
         Long conversationId = located.getConversationId();
 
+        // 记忆标记以"用户发送这一轮时"的开关状态为准：流式回复可能持续数分钟，期间用户可能关闭记忆
+        final boolean memoryAllowed = memoryService.enabled(userId);
+
         // 首轮即定标题（请求线程）：短输入清洗后直落（不经 MQ，meta 直接带正式标题、无需流内探测）；
         // 长输入投递事件携带首条输入快照，消费不依赖本轮消息落库；
         // 素材口径与喂模型一致：文本轮用净化版，卡片轮取卡片名（服务端文本）
         boolean titleSettled = located.isFirstRound()
                 && conversationTitleService.onFirstRound(conversationId,
-                        cardId == null ? maskedContext : titleSource);
+                        cardId == null ? maskedContext : titleSource, memoryAllowed);
         AConversation conversation = conversationService.getById(conversationId);
 
         // 超时后容器关流，推送转静默继续攒全量，流结束照常落库
@@ -232,11 +240,12 @@ public class ChatService {
 
         try {
             // 显式记忆指令（记住/忘掉/查看记忆等）：同步执行并以固定文案回复，不调主模型
-            java.util.Optional<String> commandReply = memoryCommandService.tryExecute(userId, context);
-            if (commandReply.isPresent()) {
+            MemoryCommandService.Reply command = memoryCommandService.tryExecute(userId, context).orElse(null);
+            if (command != null) {
                 cancelProbe(titleProbe);
-                return commandRound(emitter, conversationId, userId, currentModel.getId(),
-                        cardId, context, maskedContext, OutputSafety.scrub(commandReply.get()), clientRequestId);
+                return commandRound(emitter, conversationId, userId, currentModel.getId(), cardId,
+                        context, maskedContext, OutputSafety.scrub(command.text()),
+                        memoryAllowed, command.forget(), clientRequestId);
             }
 
             // FSM 路由编排：IDLE 顶层路由；非 IDLE 状态内切换判定（SWITCH 清任务实体后重新路由）
@@ -302,7 +311,7 @@ public class ChatService {
                                 try {
                                     finishRound(conversationId, userId, currentModel.getId(),
                                             cardId, context, maskedContext, start, TokenUsage.of(lastUsage.get()),
-                                            emitter, clientGone, scrubber, stripper, stripThinking, clientRequestId);
+                                            emitter, clientGone, scrubber, stripper, stripThinking, clientRequestId, memoryAllowed);
                                 } catch (Exception e) {
                                     abortRound(conversationId, userId, clientRequestId, emitter, clientGone, e);
                                 }
@@ -404,8 +413,8 @@ public class ChatService {
 
     /**
      * 分支上下文组装：system 经装配器追加安全常量；各分支按模板槽位渲染——
-     * 长期记忆/会话摘要（仅 chat）与卡片数据段以随机边界包裹，历史与本轮输入渲染前净化；
-     * 业务分支注入服务端当前日期与任务状态摘要，"明天/后天"由模型按此换算。
+     * 深记忆与记忆笔记（仅 chat，全文注入，记忆关闭时不注入）与卡片数据段以随机边界包裹，
+     * 历史与本轮输入渲染前净化；业务分支注入服务端当前日期与任务状态摘要，"明天/后天"由模型按此换算。
      */
     private List<Message> buildBranchContext(PromptScene scene, Long conversationId, Long userId,
                                              String currentInput, String cardData) {
@@ -422,14 +431,15 @@ public class ChatService {
                     "taskState", promptAssembler.wrap("tool", branchTaskSummary(conversationId)),
                     "historyMessages", sanitizedHistory(conversationId),
                     "userContent", PromptSanitizer.sanitize(currentInput)));
-            default -> promptTemplates.user(scene).render(Map.of(
-                    "longTermMemory", promptAssembler.wrap("memory",
-                            memoryService.enabledMemoriesForPrompt(userId)),
-                    "conversationSummary", promptAssembler.wrap("summary",
-                            chatRoundPersistService.summaryOf(conversationId)),
-                    "historyMessages", sanitizedHistory(conversationId),
-                    "cardData", cardRound ? promptAssembler.wrap("card", cardData) : "无",
-                    "userContent", cardRound ? "无" : PromptSanitizer.sanitize(currentInput)));
+            default -> {
+                MemoryDocumentService.Documents docs = memoryDocumentService.documentsForPrompt(userId);
+                yield promptTemplates.user(scene).render(Map.of(
+                        "longTermMemory", promptAssembler.wrap("memory", docs.deep()),
+                        "conversationSummary", promptAssembler.wrap("summary", docs.note()),
+                        "historyMessages", sanitizedHistory(conversationId),
+                        "cardData", cardRound ? promptAssembler.wrap("card", cardData) : "无",
+                        "userContent", cardRound ? "无" : PromptSanitizer.sanitize(currentInput)));
+            }
         };
         messages.add(new UserMessage(userPrompt));
         return messages;
@@ -463,13 +473,13 @@ public class ChatService {
 
     /**
      * 显式记忆指令轮：同步落库（无模型调用、无用量流水）+ 单段推送 + done + 回执收尾。
-     * 标题已在首轮（会话创建后）处理，此处不再投递；提炼任务由落库事务按开关决定（固定回复也入队，素材完整）。
+     * 标题已在首轮（会话创建后）处理，此处不再投递；"忘掉X"指令在落库事务里额外触发一次笔记更新。
      */
     private SseEmitter commandRound(SseEmitter emitter, Long conversationId, Long userId, Long modelId,
                                     Long cardId, String context, String maskedContext, String reply,
-                                    String clientRequestId) {
-        Long messageId = chatRoundPersistService.saveRoundWithTasks(
-                conversationId, userId, cardId, context, maskedContext, reply, modelId, null);
+                                    boolean memoryAllowed, boolean forceNoteUpdate, String clientRequestId) {
+        Long messageId = chatRoundPersistService.saveRoundWithTasks(conversationId, userId, cardId,
+                context, maskedContext, reply, modelId, null, memoryAllowed, forceNoteUpdate);
         accountConversationService.completeRequest(userId, clientRequestId, messageId, null);
         sendQuietly(emitter, reply);
         sendQuietly(emitter, SseEmitter.event().name("done").data(
@@ -483,13 +493,14 @@ public class ChatService {
     private void finishRound(Long conversationId, Long userId, Long modelId, Long cardId, String context,
                              String maskedContext, long start, TokenUsage tokens, SseEmitter emitter,
                              AtomicBoolean clientGone, StreamScrubber scrubber,
-                             ThinkTagStripper stripper, boolean stripThinking, String clientRequestId) {
+                             ThinkTagStripper stripper, boolean stripThinking, String clientRequestId,
+                             boolean memoryAllowed) {
         // 落库口径 = 滑窗累积的已下发布安全文本（flush 尾部并入累积）；先 flush 再取，库与前端同源
         flushQuietly(emitter, scrubber, stripper, stripThinking);
         Long usageLogId = recordUsage(userId, modelId, conversationId,
                 System.currentTimeMillis() - start, AgentConstants.CALL_STATUS_SUCCESS, null, tokens);
         Long messageId = chatRoundPersistService.saveRoundWithTasks(conversationId, userId, cardId,
-                context, maskedContext, scrubber.emittedText(), modelId, usageLogId);
+                context, maskedContext, scrubber.emittedText(), modelId, usageLogId, memoryAllowed, false);
         // 成功轮清连续失败计数并滑动续期工作记忆
         WorkState workState = workMemoryStore.getState(conversationId);
         workState.setFailCount(0);

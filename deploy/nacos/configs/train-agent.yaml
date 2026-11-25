@@ -79,12 +79,8 @@ ntrain:
       refund-user: classpath:prompts/refund-user.st
       title-naming-system: classpath:prompts/title-naming-system.st
       title-naming-user: classpath:prompts/title-naming-user.st
-      memory-extraction-system: classpath:prompts/memory-extraction-system.st
-      memory-extraction-user: classpath:prompts/memory-extraction-user.st
       memory-note-update-system: classpath:prompts/memory-note-update-system.st
       memory-note-update-user: classpath:prompts/memory-note-update-user.st
-      conversation-summary-system: classpath:prompts/conversation-summary-system.st
-      conversation-summary-user: classpath:prompts/conversation-summary-user.st
       rag-system: classpath:prompts/rag-system.st
       rag-user: classpath:prompts/rag-user.st
     # 输入与内容安全：词表默认在代码（随安全评审发版），Nacos 仅可覆盖；高危词命中拒绝、敏感词命中固定安全回复
@@ -98,19 +94,11 @@ ntrain:
     # 以下记忆参数同时决定提示词里告知记忆 AI 的数值（上限、轮数），改配置即生效
     memory:
       work-ttl-minutes: 30
-      # 单轮注入长期记忆最大条数
-      max-injected-items: 20
-      # 记忆正文最大长度（字符）
+      # 对话内“记住X”的单条正文最大长度（字符）
       max-content-length: 200
-      # 会话摘要触发阈值（未压缩轮数）
-      summary-threshold-rounds: 20
-      # 摘要输出最大长度（字符）
-      summary-max-length: 1000
       # 结构化输出总尝试次数（首次 + 修复重试）
       structured-max-attempts: 2
-      # 自动提炼候选采纳最低置信度
-      extraction-min-confidence: 0.8
-      # ---- 三层记忆（记忆笔记 / 深记忆 / dream）----
+      # ---- 记忆笔记 / 深记忆 / dream ----
       # 更新记忆笔记的轮数：可分析且未整理的用户轮累计到多少轮，触发一次笔记更新
       note-update-threshold-rounds: 20
       # 记忆笔记 / 深记忆的字符上限（两份文档每轮都注入对话，合计即注入预算）

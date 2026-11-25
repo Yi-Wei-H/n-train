@@ -53,23 +53,11 @@ public class AgentProperties {
         /** 工作记忆 TTL（分钟），过期整体失效、FSM 回 IDLE */
         private Integer workTtlMinutes = 30;
 
-        /** 单轮注入长期记忆最大条数（超预算保留显式且高相关项） */
-        private Integer maxInjectedItems = 20;
-
-        /** 记忆正文最大长度（字符） */
+        /** 对话内“记住X”的单条正文最大长度（字符）；整篇文档的上限见 noteMaxLength / deepMaxLength */
         private Integer maxContentLength = 200;
-
-        /** 会话摘要触发阈值：未压缩消息轮数超过该值入队摘要任务 */
-        private Integer summaryThresholdRounds = 20;
-
-        /** 摘要输出最大长度（字符） */
-        private Integer summaryMaxLength = 1000;
 
         /** 结构化输出总尝试次数（首次 + 修复重试） */
         private Integer structuredMaxAttempts = 2;
-
-        /** 自动提炼候选采纳的最低置信度（低于不落库） */
-        private Double extractionMinConfidence = 0.8;
 
         /** 更新记忆笔记的轮数：可分析且未整理的用户轮累计到多少轮，触发一次笔记更新 */
         private Integer noteUpdateThresholdRounds = 20;

@@ -117,32 +117,14 @@ public final class AgentConstants {
     /** 写操作状态：已过期（确认窗口超时） */
     public static final int OPERATION_STATUS_EXPIRED = 6;
 
-    /** 记忆取值模式（a_user_memory.value_mode）：单值键同 key 覆盖 */
-    public static final int MEMORY_MODE_SINGLE = 1;
+    /** 记忆任务类型：记忆笔记更新（可分析用户轮每满更新轮数触发一次） */
+    public static final String MEMORY_TASK_NOTE_UPDATE = "MEMORY_NOTE_UPDATE";
 
-    /** 记忆取值模式：多条并存，按内容指纹去重 */
-    public static final int MEMORY_MODE_MULTI = 2;
+    /** 记忆任务类型：用户说“忘掉X / 禁止X”额外触发的一次笔记更新（带上用户原话） */
+    public static final String MEMORY_TASK_NOTE_FORGET = "MEMORY_NOTE_FORGET";
 
-    /** 记忆分类 */
-    public static final String MEMORY_CATEGORY_TRAVEL = "TRAVEL_PREFERENCE";
-    public static final String MEMORY_CATEGORY_COMMUNICATION = "COMMUNICATION_PREFERENCE";
-    public static final String MEMORY_CATEGORY_CONSTRAINT = "STABLE_CONSTRAINT";
-    public static final String MEMORY_CATEGORY_USER_FACT = "USER_FACT";
-
-    /** 记忆来源：对话内显式指令（"记住……"） */
-    public static final String MEMORY_SOURCE_EXPLICIT = "USER_EXPLICIT";
-
-    /** 记忆来源：记忆管理页手动新增/修改 */
-    public static final String MEMORY_SOURCE_MANUAL = "USER_MANUAL";
-
-    /** 记忆来源：异步提炼候选被采纳 */
-    public static final String MEMORY_SOURCE_EXTRACTED = "AUTO_EXTRACTED";
-
-    /** 记忆任务类型（a_memory_task_outbox.task_type）：长期记忆提炼 */
-    public static final String MEMORY_TASK_EXTRACTION = "MEMORY_EXTRACTION";
-
-    /** 记忆任务类型：会话摘要压缩 */
-    public static final String MEMORY_TASK_SUMMARY = "CONVERSATION_SUMMARY";
+    /** 记忆任务类型：dream，整理深记忆（仅定时扫描触发） */
+    public static final String MEMORY_TASK_DREAM = "MEMORY_DREAM";
 
     /** 记忆任务状态（a_memory_task_outbox.status）：待投递 */
     public static final int MEMORY_TASK_PENDING = 0;
@@ -161,15 +143,6 @@ public final class AgentConstants {
 
     /** 记忆标记：落库时记忆关闭（或该行不进入记忆），任何记忆任务都读不到 */
     public static final int MEMORY_ALLOWED_OFF = 0;
-
-    /** 记忆任务类型：记忆笔记更新（可分析用户轮每满更新轮数触发一次） */
-    public static final String MEMORY_TASK_NOTE_UPDATE = "MEMORY_NOTE_UPDATE";
-
-    /** 记忆任务类型：用户说“忘掉X / 禁止X”额外触发的一次笔记更新（带上用户原话） */
-    public static final String MEMORY_TASK_NOTE_FORGET = "MEMORY_NOTE_FORGET";
-
-    /** 记忆任务类型：dream，整理深记忆（仅定时扫描触发） */
-    public static final String MEMORY_TASK_DREAM = "MEMORY_DREAM";
 
     /** FSM 顶层状态（工作记忆 state 字段）：空闲，执行顶层意图路由 */
     public static final String FSM_IDLE = "IDLE";

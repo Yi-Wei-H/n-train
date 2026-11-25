@@ -8,21 +8,17 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
-import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * 记忆内容校验器：手动新增/修改与自动提炼候选共用同一套规则（POST 不得成为绕过校验的入口）。
- * 敏感信息禁存、操作性指令禁存、注入特征禁存、长度与分类枚举校验；拒绝只记原因码不记原文。
+ * 记忆内容校验器：记忆 AI 写入与用户手动编辑、"记住X"共用同一套规则（POST 不得成为绕过校验的入口）。
+ * 整篇文档只查敏感信息与操作性指令，长度由调用方按各文档的上限判断；对话内的单条记忆另有单条长度限制。
+ * 拒绝只记原因码不记原文。
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class MemoryCommandValidator {
-
-    /** 允许的分类 */
-    private static final Set<String> CATEGORIES = Set.of(
-            "TRAVEL_PREFERENCE", "COMMUNICATION_PREFERENCE", "STABLE_CONSTRAINT", "USER_FACT");
 
     /** 18 位身份证 */
     private static final Pattern ID_CARD =
@@ -84,13 +80,6 @@ public class MemoryCommandValidator {
             if (text.contains(phrase)) {
                 reject("operational-instruction");
             }
-        }
-    }
-
-    /** 校验分类枚举 */
-    public void validateCategory(String category) {
-        if (category == null || !CATEGORIES.contains(category)) {
-            throw new BusinessException(ErrorCode.AI_INPUT_INVALID, "记忆分类不合法");
         }
     }
 

@@ -4,6 +4,7 @@ import com.weiyi.agent.server.constant.AgentConstants;
 import com.weiyi.agent.server.entity.AOperation;
 import com.weiyi.agent.server.req.AMessageReq;
 import com.weiyi.agent.server.service.conversation.AMessageService;
+import com.weiyi.agent.server.service.memory.MemoryService;
 import com.weiyi.business.api.api.TicketQueryApi;
 import com.weiyi.business.api.dto.TicketDTO;
 import com.weiyi.common.core.exception.BusinessException;
@@ -46,6 +47,7 @@ public class ExecuteService {
     private final OperationService operationService;
     private final WorkMemoryStore memoryStore;
     private final AMessageService messageService;
+    private final MemoryService memoryService;
 
     /**
      * 确认链路统一入口（前端确认卡片按钮 → ChatController）：只收意图，操作 ID 不出服务端，
@@ -70,17 +72,21 @@ public class ExecuteService {
         } else {
             return ToolResult.fail(ToolResult.CODE_STATE_INVALID, "未知的操作类型");
         }
-        recordAssistantMessage(conversationId, result.getDisplayMessage());
+        recordAssistantMessage(conversationId, userId, result.getDisplayMessage());
         return result;
     }
 
-    /** 结果回填：系统构建的 assistant 轮（无用户输入、不经模型），回填失败不阻断确认结果返回 */
-    private void recordAssistantMessage(Long conversationId, String reply) {
+    /**
+     * 结果回填：系统构建的 assistant 轮（无用户输入、不经模型），回填失败不阻断确认结果返回。
+     * 记忆标记取用户点确认那一刻的开关状态——这一行是用户这次确认操作的结果，不计入轮数。
+     */
+    private void recordAssistantMessage(Long conversationId, Long userId, String reply) {
         try {
             AMessageReq req = new AMessageReq();
             req.setConversationId(conversationId);
             req.setRole(AgentConstants.MESSAGE_ROLE_ASSISTANT);
             req.setReply(reply);
+            req.setMemoryAllowed(memoryService.enabled(userId));
             messageService.create(req);
         } catch (Exception e) {
             log.error("确认结果消息回填失败：conversationId={}", conversationId, e);

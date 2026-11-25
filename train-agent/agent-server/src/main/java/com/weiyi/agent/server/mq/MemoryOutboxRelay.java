@@ -51,8 +51,6 @@ public class MemoryOutboxRelay {
             case AgentConstants.MEMORY_TASK_NOTE_UPDATE, AgentConstants.MEMORY_TASK_NOTE_FORGET ->
                     AgentMqConst.TOPIC_MEMORY_NOTE_UPDATE;
             case AgentConstants.MEMORY_TASK_DREAM -> AgentMqConst.TOPIC_MEMORY_DREAM;
-            case AgentConstants.MEMORY_TASK_EXTRACTION -> AgentMqConst.TOPIC_MEMORY_EXTRACTION;
-            case AgentConstants.MEMORY_TASK_SUMMARY -> AgentMqConst.TOPIC_CONVERSATION_SUMMARY;
             default -> throw new IllegalArgumentException("未知的记忆任务类型：" + taskType);
         };
     }
