@@ -83,6 +83,9 @@ public class AgentProperties {
         /** dream 第一阶段每批最多读的轮数，超过就分批；不大于 0 时启动失败 */
         private Integer dreamBatchRounds = 200;
 
+        /** dream 模型调用失败后的重试次数：第一阶段每批、第二阶段各适用；仍失败按降级处理（该批不产出/本次不更新深记忆），dream 位置照常前移；小于 0 时启动失败 */
+        private Integer dreamCallRetries = 1;
+
         /** “忘掉X / 禁止X”的常见词表：消息以其中任一词开头即识别为遗忘指令 */
         private List<String> forgetKeywords = List.of("忘掉", "忘记", "不要再记", "不要再用", "禁止", "禁用");
 

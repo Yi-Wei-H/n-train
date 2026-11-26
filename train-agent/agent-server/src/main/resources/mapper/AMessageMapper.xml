@@ -4,12 +4,21 @@
 <mapper namespace="com.weiyi.agent.server.mapper.AMessageMapper">
 
     <select id="selectMemoryAllowed" resultType="com.weiyi.agent.server.entity.AMessage">
-        SELECT m.* FROM a_message m
-        JOIN a_conversation c ON c.id = m.conversation_id
-        WHERE c.user_id = #{userId} AND c.deleted = 0
-          AND m.memory_allowed = 1 AND m.id &gt; #{afterId}
-        ORDER BY m.id
-        LIMIT #{limit}
+        SELECT m.*
+          FROM a_conversation c
+          JOIN LATERAL (
+              SELECT x.*
+                FROM a_message x
+               WHERE x.conversation_id = c.id
+                 AND x.memory_allowed = 1
+                 AND x.id &gt; #{afterId}
+               ORDER BY x.id
+               LIMIT #{limit}
+          ) m ON TRUE
+         WHERE c.user_id = #{userId}
+           AND c.deleted = 0
+         ORDER BY m.id
+         LIMIT #{limit}
     </select>
 
     <select id="selectDreamCandidates" resultType="com.weiyi.agent.server.dto.ADreamCandidateDTO">
@@ -33,10 +42,17 @@
         ORDER BY MAX(m.id)
     </select>
 
+    <!-- 逐个会话取该会话最大的消息 id，再取其中的最大值；账户没有可读消息时返回 NULL -->
     <select id="selectLatestIdByUser" resultType="java.lang.Long">
-        SELECT MAX(m.id) FROM a_message m
-        JOIN a_conversation c ON c.id = m.conversation_id
-        WHERE c.user_id = #{userId} AND c.deleted = 0
+        SELECT MAX(t.last_id)
+          FROM (
+              SELECT (SELECT MAX(m.id)
+                        FROM a_message m
+                       WHERE m.conversation_id = c.id) AS last_id
+                FROM a_conversation c
+               WHERE c.user_id = #{userId}
+                 AND c.deleted = 0
+          ) t
     </select>
 
 </mapper>

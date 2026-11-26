@@ -238,8 +238,7 @@ CREATE TABLE a_message (
     created_at       TIMESTAMPTZ  NOT NULL DEFAULT now(),
     PRIMARY KEY (id)
 );
-CREATE INDEX idx_msg_conv ON a_message (conversation_id, id);
-CREATE INDEX idx_msg_memory ON a_message (memory_allowed, id);
+CREATE INDEX idx_msg_conv ON a_message (conversation_id, id, role, memory_allowed);
 
 COMMENT ON TABLE a_message IS '消息表（一条=一轮对话）';
 COMMENT ON COLUMN a_message.role IS '触发方：user用户 assistant AI system系统自动（如标题生成）';
