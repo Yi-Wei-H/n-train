@@ -40,6 +40,7 @@ public class PassengerTools {
         try {
             all = passengerApi.listByMember(ctx.userId());
         } catch (Exception e) {
+            log.warn("[tool] listPassengers 乘车人查询失败 userId={}", ctx.userId(), e);
             return ToolResult.fail(ToolResult.CODE_UPSTREAM_FAIL, "乘车人查询失败，请稍后重试").render();
         }
         List<Map<String, Object>> items = all.stream()
@@ -55,6 +56,7 @@ public class PassengerTools {
                     return item;
                 })
                 .toList();
+        log.info("[tool] listPassengers,result={}", items);
         if (items.isEmpty()) {
             return ToolResult.ok(List.of(), "名下暂无乘车人，请先在乘车人管理页添加").render();
         }

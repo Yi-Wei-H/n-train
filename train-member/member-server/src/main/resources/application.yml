@@ -34,6 +34,3 @@ mybatis-plus:
 springdoc:
   api-docs:
     path: /v3/api-docs
-
-# 数据源/Redis/RocketMQ/JWT/AES/验证码与缓存阈值/重置密码默认值/日志级别
-# → 全在 Nacos（dataId=train-member.yaml，落地文件 deploy/nacos/configs/train-member.yaml）

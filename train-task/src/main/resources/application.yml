@@ -19,12 +19,9 @@ spring:
       config:
         file-extension: yaml
   # Quartz 任务表 JDBC 持久化：集群 instanceId=AUTO 各实例独立；
-  # 数据源与线程池/误触发阈值调优 → Nacos（dataId=train-task.yaml）
   quartz:
     job-store-type: jdbc
     jdbc:
       initialize-schema: never
     properties:
       org.quartz.scheduler.instanceId: AUTO
-
-# 车次生成天数/日志级别 → 同在 Nacos（落地文件 deploy/nacos/configs/train-task.yaml）

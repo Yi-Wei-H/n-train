@@ -188,6 +188,7 @@ public class ChatService {
         ScheduledFuture<?> titleProbe = located.isFirstRound() && !titleSettled
                 ? startTitleProbe(emitter, conversationId) : null;
 
+        long start = System.currentTimeMillis();
         try {
             // 显式记忆指令（记住/忘掉/查看记忆等）：同步执行并以固定文案回复，不调主模型
             MemoryCommandService.Reply command = memoryCommandService.tryExecute(userId, context).orElse(null);
@@ -222,7 +223,6 @@ public class ChatService {
             // usage 缺失兜底：多数上游仅末片携带，异常/不带时保持 null，落库三段留空
             AtomicReference<Usage> lastUsage = new AtomicReference<>();
             AtomicBoolean clientGone = new AtomicBoolean(false);
-            long start = System.currentTimeMillis();
 
             promptSpec.messages(messages).stream().chatResponse()
                     // 用 chatResponse() 而非 content()：chunk 兼带 usage，仅末片才有
@@ -266,13 +266,17 @@ public class ChatService {
                                     abortRound(conversationId, userId, clientRequestId, emitter, clientGone, e);
                                 }
                             })));
-            return emitter;
-        } catch (Exception e) {
+        } catch (Exception err) {
             // 推流前失败（路由/上下文组装异常）：回执置 FAILED 释放占用，异常交全局处理器返回 Result
-            cancelProbe(titleProbe);
-            accountConversationService.completeRequest(userId, clientRequestId, null, e.getMessage());
-            throw e;
+            AtomicBoolean atomicBoolean = new AtomicBoolean(false);
+            try {
+                failRound(conversationId, userId, currentModel.getId(),
+                        cardId, context, maskedContext, start, emitter, atomicBoolean, null, err, clientRequestId);
+            } catch (Exception e) {
+                abortRound(conversationId, userId, clientRequestId, emitter, atomicBoolean, e);
+            }
         }
+        return emitter;
     }
 
     /**

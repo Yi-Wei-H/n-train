@@ -54,20 +54,24 @@ public class PrepareTools {
             @ToolParam(description = "乘车人引用列表 passengerRefs") List<String> passengerRefs,
             ToolContext toolContext) {
         ToolExecutionContext ctx = ToolContexts.from(toolContext);
-        log.info("[tool] prepareBuy userId={} conversationId={} state={} ticketRef={} seatType={} passengerRefs={}",
-                ctx.userId(), ctx.conversationId(), ctx.state(), ticketRef, seatType, passengerRefs);
+        log.info("[tool] prepareBuy userId={} conversationId={} state={} listToken={} ticketRef={} seatType={} passengerRefs={}",
+                ctx.userId(), ctx.conversationId(), ctx.state(), listToken, ticketRef, seatType, passengerRefs);
         if (!"BUY_AGENT".equals(ctx.state())) {
+            log.info("[tool] prepareBuy : 当前不在购票流程中，不能发起下单预检");
             return ToolResult.fail(ToolResult.CODE_STATE_INVALID, "当前不在购票流程中，不能发起下单预检").render();
         }
         if (ticketRef == null || seatType == null || passengerRefs == null || passengerRefs.isEmpty()) {
+            log.info("[tool] prepareBuy : 车票引用、席别与乘车人引用均不能为空");
             return ToolResult.fail(ToolResult.CODE_PARAM_INVALID, "车票引用、席别与乘车人引用均不能为空").render();
         }
         if (refManager.resolve(ctx.conversationId(), ctx.userId(), listToken, ToolConstants.REF_KIND_LIST) == null) {
+            log.info("[tool] prepareBuy : 查询列表已过期，请重新查询车票");
             return ToolResult.fail(ToolResult.CODE_REF_INVALID, "查询列表已过期，请重新查询车票").render();
         }
         Map<String, Object> ticket = refManager.resolve(ctx.conversationId(), ctx.userId(),
                 ticketRef, ToolConstants.REF_KIND_TICKET);
         if (ticket == null) {
+            log.info("[tool] prepareBuy : 车票引用无效或已过期，请重新查询车票");
             return ToolResult.fail(ToolResult.CODE_REF_INVALID, "车票引用无效或已过期，请重新查询车票").render();
         }
         List<Long> passengerIds = new ArrayList<>();
@@ -75,6 +79,7 @@ public class PrepareTools {
             Map<String, Object> payload = refManager.resolve(ctx.conversationId(), ctx.userId(),
                     ref, ToolConstants.REF_KIND_PASSENGER);
             if (payload == null) {
+                log.info("[tool] prepareBuy : 乘车人引用无效或已过期，请重新获取乘车人列表");
                 return ToolResult.fail(ToolResult.CODE_REF_INVALID, "乘车人引用无效或已过期，请重新获取乘车人列表").render();
             }
             passengerIds.add((Long) payload.get("passengerId"));
@@ -87,6 +92,7 @@ public class PrepareTools {
             seatRows = ticketQueryApi.queryTicketDetail(rideDate, (String) ticket.get("trainCode"),
                     (String) ticket.get("fromStation"), (String) ticket.get("toStation"));
         } catch (Exception e) {
+            log.info("[tool] prepareBuy : 余票复核失败，请稍后重试");
             return ToolResult.fail(ToolResult.CODE_UPSTREAM_FAIL, "余票复核失败，请稍后重试").render();
         }
         TicketDTO seatRow = seatRows.stream()
@@ -95,6 +101,7 @@ public class PrepareTools {
                 .orElse(null);
         int count = passengerIds.size();
         if (seatRow == null || seatRow.getRemaining() == null || seatRow.getRemaining() < count) {
+            log.info("[tool] prepareBuy : 余票不足");
             return ToolResult.fail(ToolResult.CODE_STOCK_CHANGED,
                     seatRow == null ? "该车次无该席别，请重新选择" : "余票不足（剩余 " + seatRow.getRemaining() + " 张）").render();
         }
@@ -105,6 +112,7 @@ public class PrepareTools {
         try {
             passengers = passengerApi.listByMember(ctx.userId());
         } catch (Exception e) {
+            log.warn("[tool] prepareBuy 乘车人查询失败 userId={}", ctx.userId(), e);
             return ToolResult.fail(ToolResult.CODE_UPSTREAM_FAIL, "乘车人信息获取失败，请稍后重试").render();
         }
         List<String> maskedNames = new ArrayList<>();
@@ -114,6 +122,7 @@ public class PrepareTools {
                     .findFirst()
                     .orElse(null);
             if (matched == null) {
+                log.info("[tool] prepareBuy : 乘车人已变化，请重新获取乘车人列表");
                 return ToolResult.fail(ToolResult.CODE_REF_INVALID, "乘车人已变化，请重新获取乘车人列表").render();
             }
             maskedNames.add(ToolConstants.maskName(matched.getName()));

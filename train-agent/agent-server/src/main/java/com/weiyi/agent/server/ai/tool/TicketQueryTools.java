@@ -99,6 +99,7 @@ public class TicketQueryTools {
         rows.forEach(row -> byTrain.computeIfAbsent(row.getTrainCode(), k -> new ArrayList<>()).add(row));
         List<WorkMemory.TicketItemSnapshot> snapshots = new ArrayList<>();
         List<Map<String, Object>> items = new ArrayList<>();
+        ToolRefManager.RefBatch refBatch = refManager.batch(ctx.conversationId(), ctx.userId());
         int index = 1;
         for (List<TicketDTO> seatRows : byTrain.values().stream()
                 .sorted(Comparator.comparing(list -> list.get(0).getDepartureTime(),
@@ -127,21 +128,31 @@ public class TicketQueryTools {
                 seat.setCount(row.getRemaining());
                 snapshot.getSeats().add(seat);
             });
-            snapshot.setTicketRef(refManager.save(ctx.conversationId(), ctx.userId(),
-                    ToolConstants.REF_KIND_TICKET, Map.of(
-                            "trainCode", first.getTrainCode(),
-                            "fromStation", from.getCode(),
-                            "toStation", to.getCode(),
-                            "fromName", first.getFromName(),
-                            "toName", first.getToName(),
-                            "rideDate", date.toString())));
+            snapshot.setTicketRef(refBatch.put(ToolConstants.REF_KIND_TICKET, Map.of(
+                    "trainCode", first.getTrainCode(),
+                    "fromStation", from.getCode(),
+                    "toStation", to.getCode(),
+                    "fromName", first.getFromName(),
+                    "toName", first.getToName(),
+                    "rideDate", date.toString())));
             snapshots.add(snapshot);
             items.add(modelItem(snapshot));
             index++;
         }
 
-        String listToken = refManager.save(ctx.conversationId(), ctx.userId(), ToolConstants.REF_KIND_LIST,
-                Map.of("fromStationCode", from.getCode(), "toStationCode", to.getCode(), "rideDate", date.toString()));
+        Map<String, Object> listPayload = Map.of("fromStationCode", from.getCode(),
+                "toStationCode", to.getCode(), "rideDate", date.toString());
+        String listToken;
+        if (items.isEmpty()) {
+            // 空结果不作废上一批列表：不提交批（提交即整批覆盖），只单独签发本次标识
+            listToken = refManager.save(ctx.conversationId(), ctx.userId(), ToolConstants.REF_KIND_LIST, listPayload);
+        } else {
+            listToken = refBatch.put(ToolConstants.REF_KIND_LIST, listPayload);
+            int dropped = refBatch.commit();
+            log.info("[tool] queryTickets userId={} conversationId={} 车票引用整批覆盖：保留 {} 条，丢弃旧引用 {} 条",
+                    ctx.userId(), ctx.conversationId(), snapshots.size() + 1, dropped);
+        }
+        String queriedAt = LocalDateTime.now().toString();
         WorkMemory memory = memoryStore.getMemory(ctx.conversationId());
         WorkMemory.LastQuery lastQuery = new WorkMemory.LastQuery();
         lastQuery.setFromStationCode(from.getCode());
@@ -152,15 +163,21 @@ public class TicketQueryTools {
         memory.setLastQuery(lastQuery);
         WorkMemory.TicketListSnapshot listSnapshot = new WorkMemory.TicketListSnapshot();
         listSnapshot.setListToken(listToken);
-        listSnapshot.setQueriedAt(LocalDateTime.now().toString());
+        listSnapshot.setQueriedAt(queriedAt);
         listSnapshot.setItems(snapshots);
         memory.setLastTickets(listSnapshot);
         memoryStore.saveMemory(ctx.conversationId(), memory);
 
+        // listToken 必须随本次结果下发：prepareBuy 的入参校验依赖它，仅存工作记忆会让模型无值可传
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("listToken", listToken);
+        data.put("queriedAt", queriedAt);
+        data.put("items", items);
         if (items.isEmpty()) {
-            return ToolResult.ok(List.of(), "该日期此区间暂无可购车次").render();
+            return ToolResult.ok(data, "该日期此区间暂无可购车次").render();
         }
-        return ToolResult.ok(items, "查询成功，共 " + items.size() + " 个车次（含各席别余票与票价），用户选择后用 ticketRef 购票").render();
+        return ToolResult.ok(data, "查询成功，共 " + items.size() + " 个车次（含各席别余票与票价），"
+                + "用户选好后用 prepareBuy 购票，listToken 取本次返回的 listToken").render();
     }
 
     @Tool(name = "queryTicketDetail",
