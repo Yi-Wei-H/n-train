@@ -34,4 +34,7 @@ public class MemberProperties {
 
     /** 余票查询缓存物理 TTL（秒，兜底防泄漏；逻辑过期前 key 不会自然消失） */
     private int ticketCachePhysicalSeconds = 600;
+
+    /** 支付时限（分钟）：必须与 business 的 ntrain.order.pay-timeout-minutes 保持一致，仅用于 RPC 视图给截止时间 */
+    private int payTimeoutMinutes = 15;
 }

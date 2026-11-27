@@ -71,3 +71,21 @@ CREATE TABLE m_wallet_flow (
     KEY idx_member_created (member_id, created_at),
     KEY idx_biz_no (biz_no)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = '钱包流水表';
+
+-- AI 写操作幂等记录（member 侧权威：同 idempotency_key 最多执行一次，崩溃恢复按键查询）
+
+CREATE TABLE m_operation_record (
+    id              BIGINT UNSIGNED NOT NULL COMMENT '主键(雪花)',
+    idempotency_key VARCHAR(64)     NOT NULL COMMENT '幂等键（AI 工具层 operationId）',
+    op_type         TINYINT UNSIGNED NOT NULL COMMENT '操作类型：1购票 2退票',
+    member_id       BIGINT UNSIGNED NOT NULL COMMENT '会员ID',
+    status          TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0执行中 1成功 2失败',
+    biz_no          VARCHAR(64)              DEFAULT NULL COMMENT '业务单号（订单号/退款批次号）',
+    error_code      VARCHAR(32)              DEFAULT NULL COMMENT '失败原因码',
+    message         VARCHAR(500)             DEFAULT NULL COMMENT '失败信息/备注',
+    result_json     TEXT                   DEFAULT NULL COMMENT '成功结果快照（幂等重放用）',
+    created_at      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_idempotency_key (idempotency_key)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = 'AI写操作幂等记录表';
