@@ -157,7 +157,7 @@ public class ExecuteService {
                 result.put("payDeadline", order.getPayDeadline().toString());
             }
             return ToolResult.ok(result, "下单成功（待支付），订单号 " + (order == null ? "" : order.getOrderNo())
-                    + "，请在订单页完成支付");
+                    + "，请尽快在订单页完成支付");
         } catch (BusinessException e) {
             operationService.markFailed(operationId, "BIZ_FAIL");
             String msg = e.getMessage() != null ? e.getMessage() : "下单失败，本次未成交";

@@ -154,10 +154,9 @@ public class PrepareTools {
                 AgentConstants.OPERATION_TYPE_BUY, summary, JacksonUtil.toJson(snapshot));
         mirror(operation, summary);
 
-        // 模型可见数据不携带 confirmId/operationId：确认动作走卡片按钮 → /ai/order，服务端按身份反查
+        // 模型可见数据不携带 confirmId/operationId/expiresAt：确认动作走卡片按钮 → /ai/order，
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("summaryVersion", operation.getSummaryVersion());
-        data.put("expiresAt", operation.getExpiresAt().toString());
         data.put("type", "BUY");
         return ToolResult.ok(data, summary).render();
     }
@@ -242,7 +241,6 @@ public class PrepareTools {
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("summaryVersion", operation.getSummaryVersion());
-        data.put("expiresAt", operation.getExpiresAt().toString());
         data.put("type", "REFUND");
         return ToolResult.ok(data, summary).render();
     }
