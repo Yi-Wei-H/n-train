@@ -31,7 +31,7 @@ export function createRequest(baseURL, { noToastCodes = [] } = {}) {
       response.data = deepDecrypt(response.data)
       const res = response.data
       if (res.code !== 0) {
-        if (!noToastCodes.includes(res.code)) {
+        if (!response.config?.silent && !noToastCodes.includes(res.code)) {
           showToast(res.message || '请求失败')
         }
         if (res.code === 40100 || res.code === 40101) {
@@ -51,7 +51,9 @@ export function createRequest(baseURL, { noToastCodes = [] } = {}) {
         return Promise.reject(error)
       }
       const body = error.response?.data
-      showToast(body?.message || error.message || '网络异常')
+      if (!error.config?.silent) {
+        showToast(body?.message || error.message || '网络异常')
+      }
       return Promise.reject(Object.assign(error, { code: body?.code }))
     }
   )

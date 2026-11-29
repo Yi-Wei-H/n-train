@@ -708,6 +708,101 @@ textarea.input {
   stroke-width: 3;
 }
 
+/* ---------- 开关 ---------- */
+/* 状态写在 aria-checked 上；请求中用 aria-busy 锁连点，禁用用 disabled */
+.switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 30px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--control-off);
+  cursor: pointer;
+  transition: background-color var(--dur) var(--ease);
+}
+
+.switch::before {
+  content: "";
+  position: absolute;
+  inset: -5px -4px;
+}
+
+.switch i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+
+.switch[aria-checked="true"] {
+  background: var(--action-bg);
+}
+
+.switch[aria-checked="true"] i {
+  background: var(--action-fg);
+  transform: translateX(12px);
+}
+
+.switch[disabled] {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+.switch[aria-busy="true"] {
+  opacity: .7;
+  cursor: progress;
+}
+
+/* 触控档：轨道整体放大到 44×26，点击热区再用伪元素外扩到 44 高以上 */
+.switch.sm {
+  width: 26px;
+  height: 16px;
+}
+
+.switch.sm i {
+  width: 12px;
+  height: 12px;
+}
+
+.switch.sm[aria-checked="true"] i {
+  transform: translateX(10px);
+}
+
+.switch.neutral[aria-checked="true"] {
+  background: var(--text-2);
+}
+
+.switch.neutral[aria-checked="true"] i {
+  background: var(--bg-card);
+}
+
+.switch.touch {
+  width: 44px;
+  height: 26px;
+}
+
+.switch.touch::before {
+  inset: -9px -4px;
+}
+
+.switch.touch i {
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+}
+
+.switch.touch[aria-checked="true"] i {
+  transform: translateX(18px);
+}
+
 /* ---------- 列表行 ---------- */
 .row {
   display: flex;

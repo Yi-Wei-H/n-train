@@ -36,21 +36,12 @@
         <span class="grow">乘车人管理</span>
         <AppIcon name="chevron-right" class="muted" />
       </button>
+      <button type="button" class="menu-row" @click="$router.push('/settings')">
+        <span class="menu-icon"><AppIcon name="setting" size="lg" /></span>
+        <span class="grow">设置</span>
+        <AppIcon name="chevron-right" class="muted" />
+      </button>
     </section>
-
-    <section class="card appearance-card">
-      <div class="card-head">
-        <h2>外观</h2>
-        <span class="caption">浅色 / 深色 / 跟随系统</span>
-      </div>
-      <div class="appearance-body">
-        <ThemeToggle block />
-      </div>
-    </section>
-
-    <div class="logout-wrap">
-      <button type="button" class="btn danger-plain touch block" @click="logout">退出登录</button>
-    </div>
 
     <!-- 个人信息编辑：姓名可改（同步本人乘车人）；手机号=登录账号、身份证=实名信息，均不可改 -->
     <van-popup v-model:show="editShow" position="bottom" round>
@@ -84,17 +75,13 @@
 
 <script setup>
 import { reactive, ref } from 'vue'
-import { showConfirmDialog } from 'vant'
 import { showSuccessToast, showToast } from '../utils/toast'
-import { useRouter } from 'vue-router'
 import request from '../utils/request'
 import { useUserStore } from '../stores/user'
 import { maskPhone, maskIdCard } from '../utils/mask'
 import AppIcon from '../components/AppIcon.vue'
-import ThemeToggle from '../components/ThemeToggle.vue'
 import avatarUser from '../assets/avatar/avatar-user-transparent-256.png'
 
-const router = useRouter()
 const user = useUserStore()
 
 const editShow = ref(false)
@@ -113,15 +100,6 @@ async function saveProfile() {
   await user.me()
   showSuccessToast('已保存，本人乘车人已同步')
   editShow.value = false
-}
-
-async function logout() {
-  try {
-    await showConfirmDialog({ title: '退出登录' })
-  } catch { return }
-  user.logout()
-  showSuccessToast('已退出')
-  router.push('/login')
 }
 </script>
 
@@ -204,22 +182,6 @@ async function logout() {
   border-radius: 50%;
   background: var(--bg-subtle);
   color: var(--text-2);
-}
-
-.appearance-card {
-  margin: 12px 16px 0;
-}
-
-.appearance-body {
-  padding: 0 16px 16px;
-}
-
-.appearance-body :deep(.theme-toggle.block button) {
-  height: 40px;
-}
-
-.logout-wrap {
-  margin: 24px 16px 0;
 }
 
 .sheet-form {

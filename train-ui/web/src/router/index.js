@@ -16,6 +16,8 @@ const router = createRouter({
     { path: '/my-tickets', name: 'myTickets', component: () => import('../views/myTickets.vue'), meta: { tab: true, title: '车票' } },
     { path: '/wallet', name: 'wallet', component: () => import('../views/wallet.vue') },
     { path: '/passengers', name: 'passengers', component: () => import('../views/passengers.vue') },
+    { path: '/settings', name: 'settings', component: () => import('../views/settings.vue') },
+    { path: '/memory', name: 'memory', component: () => import('../views/memory.vue') },
     { path: '/me', name: 'me', component: () => import('../views/me.vue'), meta: { tab: true, title: '我的' } }
   ]
 })

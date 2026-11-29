@@ -11,10 +11,8 @@ import com.weiyi.agent.server.entity.AUserMemoryDeep;
 import com.weiyi.agent.server.mapper.AMemoryNoteMapper;
 import com.weiyi.agent.server.mapper.AMessageMapper;
 import com.weiyi.agent.server.mapper.AUserMemoryDeepMapper;
-import com.weiyi.agent.server.req.AMemoryDocReq;
 import com.weiyi.common.core.exception.BusinessException;
 import com.weiyi.common.core.exception.ErrorCode;
-import com.weiyi.common.core.util.BizAssert;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -24,8 +22,8 @@ import java.time.LocalDateTime;
 
 /**
  * 记忆文档（深记忆、记忆笔记）的读取与写入。每账户各一篇 md，整篇一次更新，不存在写了一半的文档。
- * 记忆 AI 写入与用户手动编辑共用同一套边界：内容安全校验、长度上限、乐观锁版本（只能基于读到的哪一版写）；
- * 记忆任务写入还要复核纪元。校验不过或调用异常时旧文档原样保留。
+ * 记忆 AI 写入的边界：内容安全校验、长度上限、乐观锁版本（只能基于读到的哪一版写），任务写入还要复核纪元；
+ * 校验不过或调用异常时旧文档原样保留。用户对文档只读，不能编辑，只能分别清空。
  */
 @Slf4j
 @Service
@@ -40,7 +38,6 @@ public class MemoryDocumentService {
     private final AMessageMapper messageMapper;
     private final MemoryTaskOutboxService outboxService;
     private final MemoryService memoryService;
-    private final MemoryCommandValidator validator;
     private final AgentProperties agentProperties;
 
     // ---------------- 读取 ----------------
@@ -117,39 +114,7 @@ public class MemoryDocumentService {
         return view;
     }
 
-    // ---------------- 用户直接编辑 ----------------
-
-    /**
-     * 用户直接编辑深记忆（整篇 md）；版本与读到的版本不一致提示刷新。
-     * 返回的版本可以直接用于下一次编辑：覆写是原版本 +1，新建的记录版本就是 0。
-     */
-    @Transactional(rollbackFor = Exception.class)
-    public AMemoryDocDTO updateDeep(Long userId, AMemoryDocReq req) {
-        int max = agentProperties.getMemory().getDeepMaxLength();
-        String text = normalizeDocument(req.getContent(), max, "深记忆");
-        BizAssert.isTrue(req.getVersion() != null, ErrorCode.PARAM_ERROR, "版本不能为空");
-        if (deepMapper.updateByVersion(userId, text, req.getVersion(), null) > 0) {
-            return toDoc(text, req.getVersion() + 1, LocalDateTime.now(), max, null);
-        }
-        // 还没有记录且客户端看到的也是版本 0：新建；已有记录则上面已按版本比对，这里建不出来即冲突
-        boolean created = req.getVersion() == 0 && deepMapper.insertIfAbsent(userId, text, null) > 0;
-        BizAssert.isTrue(created, ErrorCode.DATA_CONFLICT, "深记忆已变更，请刷新后重试");
-        return toDoc(text, 0, LocalDateTime.now(), max, null);
-    }
-
-    /** 用户直接编辑记忆笔记（整篇 md）；版本与读到的版本不一致提示刷新。返回的版本口径同 updateDeep */
-    @Transactional(rollbackFor = Exception.class)
-    public AMemoryDocDTO updateNote(Long userId, AMemoryDocReq req) {
-        int max = agentProperties.getMemory().getNoteMaxLength();
-        String text = normalizeDocument(req.getContent(), max, "记忆笔记");
-        BizAssert.isTrue(req.getVersion() != null, ErrorCode.PARAM_ERROR, "版本不能为空");
-        if (noteMapper.updateByVersion(userId, text, req.getVersion(), null) > 0) {
-            return toDoc(text, req.getVersion() + 1, LocalDateTime.now(), max, null);
-        }
-        boolean created = req.getVersion() == 0 && noteMapper.insertIfAbsent(userId, text, null) > 0;
-        BizAssert.isTrue(created, ErrorCode.DATA_CONFLICT, "记忆笔记已变更，请刷新后重试");
-        return toDoc(text, 0, LocalDateTime.now(), max, null);
-    }
+    // ---------------- 记忆笔记的直接写入 ----------------
 
     /**
      * “记住X”：在记忆笔记末尾追加一行（由调用方组好：已确认、记录时间、依据为用户明确要求）。
@@ -176,17 +141,6 @@ public class MemoryDocumentService {
             }
         }
         throw new BusinessException(ErrorCode.DATA_CONFLICT, "记忆笔记正在被整理，请稍后再试");
-    }
-
-    /** 清空记忆：两份文档置空、两个整理位置移到当前最新消息，并递增纪元作废在途任务；此前的消息不再进入记忆 */
-    @Transactional(rollbackFor = Exception.class)
-    public void clear(Long userId) {
-        Long latestId = messageMapper.selectLatestIdByUser(userId);
-        long coveredTo = latestId == null ? 0L : latestId;
-        noteMapper.resetForClear(userId, coveredTo);
-        deepMapper.resetForClear(userId, coveredTo);
-        memoryService.bumpEpoch(userId);
-        log.info("[memory] 记忆已清空：userId={}, 整理位置移到 {}", userId, coveredTo);
     }
 
     /**
@@ -291,16 +245,6 @@ public class MemoryDocumentService {
     private void enqueue(Long userId, Long conversationId, Long messageId, String taskType) {
         Integer memoryEpoch = memoryService.settingOf(userId).getMemoryEpoch();
         outboxService.enqueue(userId, conversationId, messageId, taskType, memoryEpoch);
-    }
-
-    /** 用户提交的整篇文档：允许为空（即清空该文档）；非空时做长度与内容安全校验 */
-    private String normalizeDocument(String content, int maxLength, String docName) {
-        BizAssert.isTrue(content == null || content.length() <= maxLength, ErrorCode.AI_INPUT_INVALID,
-                docName + "超过长度上限（" + maxLength + " 字符）");
-        if (content != null && !content.isBlank()) {
-            validator.validateSafety(content);
-        }
-        return content == null ? "" : content;
     }
 
     private AMemoryDocDTO emptyDoc(int maxLength) {
