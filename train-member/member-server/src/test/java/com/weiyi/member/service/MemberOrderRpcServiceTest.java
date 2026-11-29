@@ -8,10 +8,15 @@ import com.weiyi.business.api.dto.OrderItemDTO;
 import com.weiyi.business.api.dto.OrderPassengerCmd;
 import com.weiyi.business.api.dto.RefundBatchDTO;
 import com.weiyi.business.api.dto.TicketDTO;
+import com.weiyi.common.core.constant.StatusConsts;
 import com.weiyi.common.core.exception.BusinessException;
 import com.weiyi.common.core.exception.ErrorCode;
 import com.weiyi.common.core.result.PageResult;
+import com.weiyi.common.mq.core.MqConst;
+import com.weiyi.common.mq.core.MqSender;
+import com.weiyi.common.mq.event.RefundRetryEvent;
 import com.weiyi.member.api.dto.MemberOrderDTO;
+import com.weiyi.member.api.dto.MemberRefundResultDTO;
 import com.weiyi.member.api.dto.OrderBizCreateCmd;
 import com.weiyi.member.api.dto.OrderBizRefundCmd;
 import com.weiyi.member.config.MemberProperties;
@@ -33,15 +38,13 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -50,6 +53,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * AI 订单 RPC 服务：幂等键只执行一次、期望金额不符即拒绝、非本人订单不可退、
+ * 退票异步受理（申请后只投递执行消息，不同步入账与确认）、
  * 幂等键状态查询语义（NOT_PROCESSED / SUCCESS / FAILED / UNKNOWN）。
  */
 class MemberOrderRpcServiceTest {
@@ -59,7 +63,7 @@ class MemberOrderRpcServiceTest {
 
     private OrderApi orderApi;
     private TicketBizService ticketBizService;
-    private WalletTxService walletTxService;
+    private MqSender mqSender;
     private MOperationRecordMapper recordMapper;
     private MPassengerMapper passengerMapper;
     private MemberOrderRpcService service;
@@ -71,7 +75,7 @@ class MemberOrderRpcServiceTest {
     void setUp() {
         orderApi = mock(OrderApi.class);
         ticketBizService = mock(TicketBizService.class);
-        walletTxService = mock(WalletTxService.class);
+        mqSender = mock(MqSender.class);
         recordMapper = mock(MOperationRecordMapper.class);
         passengerMapper = mock(MPassengerMapper.class);
 
@@ -103,8 +107,8 @@ class MemberOrderRpcServiceTest {
             return 1;
         });
 
-        service = new MemberOrderRpcService(orderApi, ticketBizService, walletTxService,
-                recordMapper, passengerMapper, new MemberProperties());
+        service = new MemberOrderRpcService(orderApi, ticketBizService,
+                recordMapper, passengerMapper, new MemberProperties(), mqSender);
     }
 
     @Test
@@ -190,24 +194,65 @@ class MemberOrderRpcServiceTest {
     }
 
     @Test
-    @DisplayName("退票成功：申请 → 钱包入账 → 确认，记录批次号")
-    void refundSucceeds() {
+    @DisplayName("退票受理成功：订单域申请后只投递执行消息，不同步入账与确认，记录批次号")
+    void refundIsAcceptedAsynchronously() {
         OrderDTO order = order("TO2026121002", 1);
         order.setItems(List.of(item(101L, 1, new BigDecimal("553.00"))));
         when(orderApi.detail(9L, MEMBER)).thenReturn(order);
         when(orderApi.applyRefund(any())).thenReturn(batch("RB001", new BigDecimal("553.00")));
-        when(walletTxService.creditIdempotent(anyLong(), any(), anyString(), anyString()))
-                .thenReturn(new BigDecimal("1000.00"));
 
-        OrderBizRefundCmd cmd = new OrderBizRefundCmd();
-        cmd.setMemberId(MEMBER);
-        cmd.setOrderId(9L);
-        cmd.setItemIds(List.of(101L));
-        cmd.setIdempotencyKey("op-6");
+        OrderBizRefundCmd cmd = refundCmd("op-6", 101L);
 
-        assertEquals("RB001", service.refund(cmd).getBatchNo());
-        verify(orderApi, times(1)).confirmRefund("RB001");
+        MemberRefundResultDTO result = service.refund(cmd);
+
+        assertEquals("RB001", result.getBatchNo());
+        assertEquals(new BigDecimal("553.00"), result.getRefundAmount());
+        // 入账与确认由 business 消费执行消息驱动，受理侧不做
+        verify(mqSender).sendQuietly(eq(MqConst.TOPIC_REFUND_RETRY), isNull(), eq("RB001"), any(RefundRetryEvent.class));
+        verify(orderApi, never()).confirmRefund(anyString());
         assertEquals("SUCCESS", service.queryOperationResult("op-6").getStatus());
+    }
+
+    @Test
+    @DisplayName("退款失败的明细可以重新发起退票（上次重试穷尽后的终态）")
+    void refundAcceptsItemInRefundFailedState() {
+        OrderDTO order = order("TO2026121002", 1);
+        order.setItems(List.of(item(101L, StatusConsts.ITEM_REFUND_FAILED, new BigDecimal("553.00"))));
+        when(orderApi.detail(9L, MEMBER)).thenReturn(order);
+        when(orderApi.applyRefund(any())).thenReturn(batch("RB002", new BigDecimal("553.00")));
+
+        assertEquals("RB002", service.refund(refundCmd("op-8", 101L)).getBatchNo());
+    }
+
+    @Test
+    @DisplayName("退票中的明细不能重复受理（上次受理还在执行）")
+    void refundRejectsItemStillRefunding() {
+        OrderDTO order = order("TO2026121002", 1);
+        order.setItems(List.of(item(101L, StatusConsts.ITEM_REFUNDING, new BigDecimal("553.00"))));
+        when(orderApi.detail(9L, MEMBER)).thenReturn(order);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.refund(refundCmd("op-9", 101L)));
+
+        assertEquals(ErrorCode.ITEM_NOT_REFUNDABLE.getCode(), ex.getCode());
+        verify(orderApi, never()).applyRefund(any());
+        verify(mqSender, never()).sendQuietly(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("期望退款金额与明细票价不一致：拒绝受理")
+    void refundRejectsAmountMismatch() {
+        OrderDTO order = order("TO2026121002", 1);
+        order.setItems(List.of(item(101L, 1, new BigDecimal("553.00"))));
+        when(orderApi.detail(9L, MEMBER)).thenReturn(order);
+        OrderBizRefundCmd cmd = refundCmd("op-10", 101L);
+        cmd.setExpectedRefundAmount(new BigDecimal("500.00"));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.refund(cmd));
+
+        assertTrue(ex.getMessage().contains("应退金额已变化"));
+        verify(orderApi, never()).applyRefund(any());
+        assertEquals("FAILED", service.queryOperationResult("op-10").getStatus());
     }
 
     @Test
@@ -320,6 +365,15 @@ class MemberOrderRpcServiceTest {
         batch.setItemIds(List.of(101L));
         batch.setRefundAmount(amount);
         return batch;
+    }
+
+    private OrderBizRefundCmd refundCmd(String key, Long itemId) {
+        OrderBizRefundCmd cmd = new OrderBizRefundCmd();
+        cmd.setMemberId(MEMBER);
+        cmd.setOrderId(9L);
+        cmd.setItemIds(List.of(itemId));
+        cmd.setIdempotencyKey(key);
+        return cmd;
     }
 
     private MOperationRecord processingRow(String key) {
