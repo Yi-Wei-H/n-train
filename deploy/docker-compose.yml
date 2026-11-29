@@ -175,20 +175,20 @@ services:
     logging: *logging
     restart: unless-stopped
 
-  sentinel:
-    image: bladex/sentinel-dashboard:1.8.6
-    container_name: sentinel
-    mem_limit: 512m
-    environment:
-      TZ: Asia/Shanghai
-      SERVER_PORT: "8858"
-      JAVA_OPTS: -Xms384m -Xmx384m -Dsentinel.dashboard.auth.username=sentinel -Dsentinel.dashboard.auth.password=${SENTINEL_PASSWORD}
-    ports:
-      - "8858:8858"
-    networks:
-      - wendy-net
-    logging: *logging
-    restart: unless-stopped
+#  sentinel:
+#    image: bladex/sentinel-dashboard:1.8.6
+#    container_name: sentinel
+#    mem_limit: 512m
+#    environment:
+#      TZ: Asia/Shanghai
+#      SERVER_PORT: "8858"
+#      JAVA_OPTS: -Xms384m -Xmx384m -Dsentinel.dashboard.auth.username=sentinel -Dsentinel.dashboard.auth.password=${SENTINEL_PASSWORD}
+#    ports:
+#      - "8858:8858"
+#    networks:
+#      - wendy-net
+#    logging: *logging
+#    restart: unless-stopped
 
 volumes:
   mysql-data:

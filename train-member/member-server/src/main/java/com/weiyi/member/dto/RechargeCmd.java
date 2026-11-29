@@ -7,7 +7,7 @@ import lombok.Data;
 import java.io.Serializable;
 import java.math.BigDecimal;
 
-/** 充值命令（即充即到账，余额+本次 ≤1000 由数据端校验 + DB CHECK 双保险） */
+/** 充值命令（即充即到账；金额不设上限，余额下限 0 由 DB CHECK 兜底） */
 @Data
 public class RechargeCmd implements Serializable {
 

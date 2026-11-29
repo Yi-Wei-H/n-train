@@ -27,7 +27,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
- * 钱包资金操作：全部为本地事务，乐观锁防并发超扣，DB CHECK(0~1000) 兜底。
+ * 钱包资金操作：全部为本地事务，乐观锁防并发超扣，DB CHECK 保底不透支（余额不设上限）。
  * 供 WalletController 直接调用，也供订单支付/退票在同一事务内复用。
  */
 @Slf4j
