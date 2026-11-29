@@ -26,6 +26,9 @@ public enum JobEnum {
     REFUND_CONFIRM_SWEEP("退款对账兜底", "每分钟扫描钱包已入账但订单未确认的退款批次重试确认",
             RefundConfirmSweepJob.class, "20 * * * * ?"),
 
+    REFUND_STUCK_SWEEP("退款卡死兜底", "每10分钟扫描卡住的退款批次：未达重试上限的重驱动，穷尽或超30分钟承诺边界的置退款失败终态",
+            RefundStuckSweepJob.class, "0 7 0/10 * * ?"),
+
     SK_TOKEN_TOPUP("令牌补偿", "定时扫描令牌耗尽但仍有余票的车次，加量并覆盖缓存（默认每 5 分钟）",
             SkTokenTopupJob.class, "0 */5 * * * ?"),
 

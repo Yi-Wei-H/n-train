@@ -26,4 +26,9 @@ public class TravelBoardingJob extends TraceIdJob {
             log.warn("上车过站巡检失败: {}", e.getMessage());
         }
     }
+
+    @Override
+    protected String getJobName() {
+        return "上车过站巡检";
+    }
 }

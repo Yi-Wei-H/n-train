@@ -11,6 +11,7 @@ import com.weiyi.business.api.dto.RefundApplyCmd;
 import com.weiyi.business.api.dto.RefundBatchDTO;
 import com.weiyi.business.api.dto.RefundResultDTO;
 import com.weiyi.business.order.service.OrderService;
+import com.weiyi.business.order.service.RefundRetryService;
 import com.weiyi.business.order.service.TravelSweepService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.RestController;
@@ -21,6 +22,7 @@ public class OrderController implements OrderApi {
 
     private final OrderService orderService;
     private final TravelSweepService travelSweepService;
+    private final RefundRetryService refundRetryService;
 
     @Override
     public OrderDTO createOrder(OrderCreateCmd cmd) {
@@ -90,5 +92,10 @@ public class OrderController implements OrderApi {
     @Override
     public int sweepArrival() {
         return travelSweepService.sweepArrival();
+    }
+
+    @Override
+    public int sweepRefundStuck() {
+        return refundRetryService.sweepRefundStuck();
     }
 }

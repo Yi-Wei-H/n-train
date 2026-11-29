@@ -90,4 +90,8 @@ public interface OrderApi {
     /** 过站巡检-下车：车已到达乘客下车站的已出行订单批量转已完成，返回推进订单数 */
     @PostMapping("/od/order/sweep/arrival")
     int sweepArrival();
+
+    /** 退款卡死兜底扫描（退票异步受理）：卡住批次重驱动/置失败终态，返回处理批次数 */
+    @PostMapping("/od/order/sweep/refund-stuck")
+    int sweepRefundStuck();
 }

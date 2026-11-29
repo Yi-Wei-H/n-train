@@ -26,4 +26,9 @@ public class SkTokenTopupJob extends TraceIdJob {
             log.warn("令牌补偿失败: {}", e.getMessage());
         }
     }
+
+    @Override
+    protected String getJobName() {
+        return "令牌补偿";
+    }
 }

@@ -27,12 +27,18 @@ public final class StatusConsts {
     public static final int ITEM_TRAVELED = 2;
     public static final int ITEM_REFUNDING = 3;
     public static final int ITEM_REFUNDED = 4;
+    public static final int ITEM_REFUND_FAILED = 5; // 退款失败（重试穷尽终态，可重新发起退票）
 
     /** m_ticket.ticket_status */
     public static final int TICKET_WAIT_RIDE = 1;
     public static final int TICKET_TRAVELED = 2;
     public static final int TICKET_REFUNDED = 3;
     public static final int TICKET_INVALID = 4;
+
+    /** b_refund_batch.status（退票异步受理，见 doc/design/退票异步受理设计.md） */
+    public static final int REFUND_BATCH_PROCESSING = 0;  // 处理中（已申请，等入账+确认）
+    public static final int REFUND_BATCH_CONFIRMED = 1;   // 已确认（明细已退、座位已释放）
+    public static final int REFUND_BATCH_FAILED = 2;      // 失败（重试穷尽终态，明细转退款失败可重新发起）
 
     /** m_wallet_flow.flow_type */
     public static final int FLOW_RECHARGE = 1;

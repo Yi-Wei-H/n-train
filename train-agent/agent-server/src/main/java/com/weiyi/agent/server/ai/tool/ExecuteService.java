@@ -222,9 +222,9 @@ public class ExecuteService {
             LinkedHashMap<String, Object> result = new LinkedHashMap<>();
             result.put("batchNo", batchNo);
             result.put("refundAmount", refund == null ? null : refund.getRefundAmount());
-            return ToolResult.ok(result, "退票成功，退款批次 " + batchNo + "，应退金额 "
+            return ToolResult.ok(result, "退票申请已受理，退款批次 " + batchNo + "，应退金额 "
                     + (refund == null || refund.getRefundAmount() == null ? "以实际为准" : refund.getRefundAmount() + " 元")
-                    + "，将退回钱包");
+                    + "，余额将在30分钟内退回钱包，请留意到账");
         } catch (BusinessException e) {
             operationService.markFailed(operationId, "BIZ_FAIL");
             String msg = e.getMessage() != null ? e.getMessage() : "退票失败，本次未退票";

@@ -27,4 +27,9 @@ public class RefundConfirmSweepJob extends TraceIdJob {
             log.warn("退款对账兜底异常: {}", e.getMessage());
         }
     }
+
+    @Override
+    protected String getJobName() {
+        return "退款对账兜底";
+    }
 }

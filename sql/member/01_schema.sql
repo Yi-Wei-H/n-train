@@ -38,19 +38,19 @@ CREATE TABLE m_passenger (
     KEY idx_member_id (member_id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = '乘车人表';
 
--- 虚拟钱包（余额上限 1000，DB 层 CHECK 兜底，version 乐观锁）
+-- 虚拟钱包（金额不设上限，CHECK 只保留下限 0，version 乐观锁）
 
 CREATE TABLE m_wallet (
     id            BIGINT UNSIGNED NOT NULL COMMENT '主键(雪花)',
     member_id     BIGINT UNSIGNED NOT NULL COMMENT '会员ID，一对一',
-    balance       DECIMAL(10, 2)  NOT NULL DEFAULT 0.00 COMMENT '余额（元），上限1000',
+    balance       DECIMAL(10, 2)  NOT NULL DEFAULT 0.00 COMMENT '余额（元），不设上限',
     version       INT UNSIGNED    NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
     status        TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '状态：1正常 0冻结',
     created_at    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     updated_at    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     PRIMARY KEY (id),
     UNIQUE KEY uk_member_id (member_id),
-    CONSTRAINT chk_wallet_balance CHECK (balance >= 0 AND balance <= 1000.00)
+    CONSTRAINT chk_wallet_balance CHECK (balance >= 0)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = '虚拟钱包表';
 
 -- 钱包流水（充值/支付/退款，balance_before/after 可对账）

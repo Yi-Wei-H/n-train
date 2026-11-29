@@ -16,6 +16,9 @@ import com.weiyi.common.core.exception.ErrorCode;
 import com.weiyi.common.core.result.PageResult;
 import com.weiyi.common.core.util.BizAssert;
 import com.weiyi.common.core.util.JacksonUtil;
+import com.weiyi.common.mq.core.MqConst;
+import com.weiyi.common.mq.core.MqSender;
+import com.weiyi.common.mq.event.RefundRetryEvent;
 import com.weiyi.member.api.dto.MemberOperationResultDTO;
 import com.weiyi.member.api.dto.MemberOrderDTO;
 import com.weiyi.member.api.dto.MemberOrderItemDTO;
@@ -69,16 +72,16 @@ public class MemberOrderRpcService {
     private static final Map<Integer, String> ORDER_STATUS_NAMES = Map.of(
             0, "待支付", 1, "已支付", 2, "已出行", 3, "已完成", 4, "已取消", 5, "退款中", 6, "已关闭");
     private static final Map<Integer, String> ITEM_STATUS_NAMES = Map.of(
-            0, "待支付", 1, "已支付", 2, "已出行", 3, "退款中", 4, "已退款");
+            0, "待支付", 1, "已支付", 2, "已出行", 3, "退款中", 4, "已退款", 5, "退款失败");
     private static final Map<Integer, String> SEAT_TYPE_NAMES = Map.of(
             1, "商务座", 2, "一等座", 3, "二等座", 4, "硬卧", 5, "硬座");
 
     private final OrderApi orderApi;
     private final TicketBizService ticketBizService;
-    private final WalletTxService walletTxService;
     private final MOperationRecordMapper operationRecordMapper;
     private final MPassengerMapper passengerMapper;
     private final MemberProperties properties;
+    private final MqSender mqSender;
 
     /** 当前账户订单分页：订单域分页不带明细，这里按单回填——AI 退票要用的 itemRef 依赖明细可退标记 */
     public PageResult<MemberOrderDTO> list(long memberId, List<Integer> orderStatus, long pageNum, long pageSize) {
@@ -216,14 +219,14 @@ public class MemberOrderRpcService {
     }
 
     private MemberRefundResultDTO doRefund(OrderBizRefundCmd cmd) {
-        // ① 归属与状态复核（订单域按 memberId 校验归属，不一致按订单不存在处理）
+        // 归属与状态复核（订单域按 memberId 校验归属，不一致按订单不存在处理）
         OrderDTO order = orderApi.detail(cmd.getOrderId(), cmd.getMemberId());
         BizAssert.isTrue(order.getOrderStatus() != null && order.getOrderStatus() == StatusConsts.ORDER_PAID,
                 ErrorCode.ORDER_STATUS_ERROR, "仅已支付订单可退票");
         BizAssert.isTrue(order.getArrivalTime() == null || LocalDateTime.now().isBefore(order.getArrivalTime()),
                 ErrorCode.ORDER_STATUS_ERROR, "车次已到达，不可退票");
 
-        // ② 逐明细复核可退性并累计应退金额（与订单域申请口径一致：按明细票价全退）
+        // 逐明细复核可退性并累计应退金额（与订单域申请口径一致：已支付/退款失败可退，按明细票价全退）
         Map<Long, OrderItemDTO> items = order.getItems() == null ? Map.of() : order.getItems().stream()
                 .collect(Collectors.toMap(OrderItemDTO::getId, Function.identity()));
         List<Long> itemIds = new ArrayList<>(cmd.getItemIds());
@@ -231,7 +234,9 @@ public class MemberOrderRpcService {
         for (Long itemId : itemIds) {
             OrderItemDTO item = items.get(itemId);
             BizAssert.notNull(item, ErrorCode.ITEM_NOT_REFUNDABLE);
-            BizAssert.isTrue(item.getItemStatus() != null && item.getItemStatus() == StatusConsts.ITEM_PAID,
+            BizAssert.isTrue(item.getItemStatus() != null
+                            && (item.getItemStatus() == StatusConsts.ITEM_PAID
+                            || item.getItemStatus() == StatusConsts.ITEM_REFUND_FAILED),
                     ErrorCode.ITEM_NOT_REFUNDABLE);
             total = total.add(item.getPrice() == null ? BigDecimal.ZERO : item.getPrice());
         }
@@ -240,21 +245,17 @@ public class MemberOrderRpcService {
                     ErrorCode.ITEM_NOT_REFUNDABLE, "应退金额已变化，请重新确认后退票");
         }
 
-        // ③ 退款 saga：订单域申请 → 钱包幂等入账 → 订单域确认（确认中断交给对账扫描重试）
+        // ③ 退票异步受理：订单域申请（明细转退款中+批次落库）→ 投递执行消息即返回；
+        //    入账与确认由 business 消费 T_REFUND_RETRY 驱动（失败重投，穷尽置退款失败终态），扫描兜底
         RefundApplyCmd applyCmd = new RefundApplyCmd();
         applyCmd.setMemberId(cmd.getMemberId());
         applyCmd.setOrderId(cmd.getOrderId());
         applyCmd.setItemIds(itemIds);
         RefundBatchDTO batch = orderApi.applyRefund(applyCmd);
-        walletTxService.creditIdempotent(order.getMemberId(), batch.getRefundAmount(), batch.getBatchNo(),
-                "AI 退票 " + itemIds.size() + " 张 " + batch.getOrderNo());
-        try {
-            orderApi.confirmRefund(batch.getBatchNo());
-        } catch (Exception e) {
-            log.warn("AI 退票确认暂未完成，等待对账扫描重试：batchNo={} err={}", batch.getBatchNo(), e.getMessage());
-        }
-        ticketBizService.evictTicketCache(order.getRideDate(), order.getFromStation(), order.getToStation());
-        log.info("AI 退票完成：key={} member={} orderNo={} 批次={} 应退={}",
+        RefundRetryEvent event = new RefundRetryEvent();
+        event.setBatchNo(batch.getBatchNo());
+        mqSender.sendQuietly(MqConst.TOPIC_REFUND_RETRY, null, batch.getBatchNo(), event);
+        log.info("AI 退票受理：key={} member={} orderNo={} 批次={} 应退={}",
                 cmd.getIdempotencyKey(), cmd.getMemberId(), batch.getOrderNo(), batch.getBatchNo(),
                 batch.getRefundAmount());
 
@@ -400,9 +401,10 @@ public class MemberOrderRpcService {
         view.setPrice(item.getPrice());
         view.setItemStatus(item.getItemStatus());
         view.setItemStatusName(ITEM_STATUS_NAMES.getOrDefault(item.getItemStatus(), "未知状态"));
-        // 可退口径与订单域申请一致：订单已支付 + 明细已支付 + 车未到达；预计金额按明细票价全退
+        // 可退口径与订单域申请一致：订单已支付 + 明细已支付/退款失败 + 车未到达；预计金额按明细票价全退
         boolean refundable = order.getOrderStatus() != null && order.getOrderStatus() == StatusConsts.ORDER_PAID
-                && item.getItemStatus() != null && item.getItemStatus() == StatusConsts.ITEM_PAID
+                && item.getItemStatus() != null && (item.getItemStatus() == StatusConsts.ITEM_PAID
+                || item.getItemStatus() == StatusConsts.ITEM_REFUND_FAILED)
                 && (order.getArrivalTime() == null || LocalDateTime.now().isBefore(order.getArrivalTime()));
         view.setRefundable(refundable);
         view.setRefundAmount(refundable ? item.getPrice() : null);

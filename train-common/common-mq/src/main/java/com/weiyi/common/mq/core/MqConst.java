@@ -18,6 +18,9 @@ public final class MqConst {
     /** 订单超时检查（延迟消息）：到期后回查支付状态，未支付则关单 */
     public static final String TOPIC_ORDER_TIMEOUT = "T_ORDER_TIMEOUT";
 
+    /** 退款批次执行驱动（受理投递 + 失败延迟重投）：business 消费执行入账+确认，重试穷尽置失败终态 */
+    public static final String TOPIC_REFUND_RETRY = "T_REFUND_RETRY";
+
     /** 跨服务日志事件：会员端登录日志 → 管理端落库 */
     public static final String TOPIC_LOG_EVENT = "T_LOG_EVENT";
 
@@ -42,6 +45,9 @@ public final class MqConst {
 
     /** train-business 自身的超时关单消费组 */
     public static final String GROUP_ORDER_TIMEOUT = "G_ORDER_TIMEOUT";
+
+    /** train-business 消费退款批次执行驱动（受理投递 + 失败重投） */
+    public static final String GROUP_REFUND_RETRY = "G_REFUND_RETRY";
 
     /** train-admin 消费跨服务日志 */
     public static final String GROUP_ADMIN_LOG = "G_ADMIN_LOG";

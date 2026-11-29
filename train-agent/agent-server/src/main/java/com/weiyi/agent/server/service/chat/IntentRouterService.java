@@ -129,8 +129,38 @@ public class IntentRouterService {
             // SIDE 只对查票补槽有效，其他状态收到由服务端改安全默认
             result = AgentConstants.SWITCH_CONTINUE;
         }
+        if (!AgentConstants.SWITCH_SWITCH.equals(result) && requestsOtherBusinessTask(currentInput, currentState)) {
+            // 确定性兜底：明确的购票/退票诉求不依赖模型判断——查票任务中“帮我下单”曾被按信息相关性
+            // 误判 CONTINUE，导致购票诉求锁死在查票分支（2026-11-28 实测）。SWITCH 只触发清实体重路由，
+            // 不是直接进入业务分支；否定/取消类表述已在 requestsOtherBusinessTask 内排除，交还模型判定。
+            log.info("[router] 确定性切换兜底命中：state={} → SWITCH", currentState);
+            result = AgentConstants.SWITCH_SWITCH;
+        }
         log.info("[router] conversationId={}, state={}, decision={}", conversationId, currentState, result);
         return result;
+    }
+
+    /** 否定/取消线索：出现时不可强制切换——"不需要下单了""先不买了"是取消或否定，误判 SWITCH 会清空
+     * 工作记忆（查询快照、待确认镜像）；此时交还任务切换模型按模板判定（取消当前任务判 CONTINUE 由分支处理） */
+    private static final Set<String> NEGATION_CUES = Set.of(
+            "不用", "不要", "不需", "无需", "先不", "暂不", "取消", "算了", "免了",
+            "不买", "不订", "不退", "不下", "别买", "别订", "别退");
+
+    /** 输入是否明确诉求另一项业务任务：购票词在非购票状态、退票词在非退票状态命中；含否定线索时放行给模型判定 */
+    private boolean requestsOtherBusinessTask(String input, String currentState) {
+        if (input == null || input.isBlank()) {
+            return false;
+        }
+        if (NEGATION_CUES.stream().anyMatch(input::contains)) {
+            return false;
+        }
+        boolean buyRequest = input.contains("下单") || input.contains("购票")
+                || input.contains("买票") || input.contains("订票");
+        boolean refundRequest = input.contains("退票") || input.contains("退款");
+        if (buyRequest && !AgentConstants.FSM_BUY.equals(currentState)) {
+            return true;
+        }
+        return refundRequest && !AgentConstants.FSM_REFUND.equals(currentState);
     }
 
     /** 路由/切换调用的附属用量流水（结构化调用不透传 token，仅记次数与耗时；失败只告警不阻断） */

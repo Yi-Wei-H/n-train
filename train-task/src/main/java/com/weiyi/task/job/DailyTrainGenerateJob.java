@@ -33,4 +33,9 @@ public class DailyTrainGenerateJob extends TraceIdJob {
             log.warn("每日车次生成失败 {}: {}", rideDate, e.getMessage());
         }
     }
+
+    @Override
+    protected String getJobName() {
+        return "每日车次生成";
+    }
 }

@@ -33,7 +33,7 @@
         <div class="item-list">
           <div v-for="item in order.items" :key="item.id" class="item-row">
             <button
-              v-if="order.orderStatus === 1 && item.itemStatus === 1"
+              v-if="order.orderStatus === 1 && [1, 5].includes(item.itemStatus)"
               type="button"
               class="check"
               :class="{ on: refundIds.includes(item.id) }"
@@ -95,6 +95,8 @@ const refundIds = ref([])
 const paying = ref(false)
 const countdown = ref('15:00')
 let timer = null
+let pollTimer = null
+let pollStart = 0
 
 function statusName(s) { return { 0: '待支付', 1: '已支付（待出行）', 2: '已出行', 3: '已完成', 4: '已取消', 5: '退款中', 6: '已关闭' }[s] }
 function statusChip(s) {
@@ -102,7 +104,7 @@ function statusChip(s) {
   if (s === 5) return 'danger'
   return 'outline'
 }
-function itemName(s) { return { 0: '待支付', 1: '已支付', 2: '已出行', 3: '退票中', 4: '已退票' }[s] }
+function itemName(s) { return { 0: '待支付', 1: '已支付', 2: '已出行', 3: '退票中', 4: '已退票', 5: '退款失败，可重新退票' }[s] }
 
 /** 后端时间统一 "yyyy-MM-dd HH:mm:ss"（空格分隔无 T），直接提取 HH:mm；兼容 ISO "T" 与纯 HH:mm:ss */
 function fmtTime(t) {
@@ -134,6 +136,24 @@ function startCountdown() {
 
 async function load() {
   order.value = await request.get(`/order/${orderId}`)
+  // 存在退票中明细时轻量轮询（退款 30 分钟内到账），完成/失败后自动停止
+  const refunding = order.value?.items?.some(i => i.itemStatus === 3)
+  if (refunding && !pollTimer) {
+    pollStart = Date.now()
+    pollTimer = setInterval(() => {
+      if (Date.now() - pollStart > 35 * 60 * 1000) return stopRefundPoll()
+      load()
+    }, 30 * 1000)
+  } else if (!refunding) {
+    stopRefundPoll()
+  }
+}
+
+function stopRefundPoll() {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
 }
 
 async function pay() {
@@ -165,13 +185,13 @@ async function refund() {
     await showConfirmDialog({ title: '确认退票', message: `将退 ${refundIds.value.length} 张票，款项退回钱包` })
   } catch { return }
   const r = await request.post(`/order/${orderId}/refund`, { itemIds: refundIds.value })
-  showSuccessToast(r.orderClosed ? `已全部退票，退款 ¥${r.refundedAmount}` : `退票成功，退款 ¥${r.refundedAmount}`)
+  showSuccessToast(`已受理退款 ¥${r.refundedAmount}，余额将在30分钟内到账`)
   refundIds.value = []
   load()
 }
 
 onMounted(() => { load().then(startCountdown) })
-onUnmounted(() => clearInterval(timer))
+onUnmounted(() => { clearInterval(timer); stopRefundPoll() })
 </script>
 
 <style scoped>

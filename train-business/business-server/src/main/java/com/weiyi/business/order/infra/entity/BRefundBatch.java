@@ -10,8 +10,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
- * 退款批次：申请（0 处理中）→ 钱包入账（会员域）→ 确认（1 完成，事务消息广播释放座位）。
- * batchNo 是三段流程的公共幂等键：钱包流水 biz_no 与确认重试都靠它去重。
+ * 退款批次（退票异步受理）：申请（0 处理中）→ 执行（MQ 消费/扫描驱动：会员域入账 + 确认）→ 1 已确认；
  */
 @Data
 @TableName("b_refund_batch")
@@ -28,8 +27,11 @@ public class BRefundBatch implements Serializable {
 
     private BigDecimal refundAmount;
 
-    /** 0 处理中（已申请，等钱包入账后确认） 1 已确认（明细已退、座位已释放） */
+    /** 0 处理中（已申请，等入账+确认） 1 已确认（明细已退、座位已释放） 2 失败（重试穷尽终态） */
     private Integer status;
+
+    /** 已重试次数（MQ 重投与扫描共享计数，上限 OrderProperties.refundMaxRetry） */
+    private Integer retryCount;
 
     private LocalDateTime createdAt;
 

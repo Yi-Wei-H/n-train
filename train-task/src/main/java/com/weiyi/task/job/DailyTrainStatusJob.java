@@ -26,4 +26,9 @@ public class DailyTrainStatusJob extends TraceIdJob {
             log.warn("发车状态巡检失败: {}", e.getMessage());
         }
     }
+
+    @Override
+    protected String getJobName() {
+        return "发车状态巡检";
+    }
 }

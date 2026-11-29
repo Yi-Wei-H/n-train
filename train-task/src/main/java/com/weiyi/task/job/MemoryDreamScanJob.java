@@ -26,4 +26,9 @@ public class MemoryDreamScanJob extends TraceIdJob {
             log.warn("记忆 dream 扫描异常: {}", e.getMessage());
         }
     }
+
+    @Override
+    protected String getJobName() {
+        return "记忆 dream 扫描";
+    }
 }

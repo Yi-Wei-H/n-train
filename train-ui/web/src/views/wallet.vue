@@ -6,16 +6,9 @@
       <section class="card balance-card">
         <div class="balance-top">
           <span class="balance-icon"><AppIcon name="wallet" size="lg" /></span>
-          <span class="caption">可用余额（上限 ¥1000）</span>
+          <span class="caption">可用余额</span>
         </div>
         <div class="balance-amount">¥{{ wallet?.balance || '0.00' }}</div>
-        <div class="balance-quota">
-          <span class="caption">可充额度</span>
-          <span class="mono">¥{{ wallet?.rechargeQuota || '0.00' }}</span>
-        </div>
-        <div class="quota">
-          <i :style="{ width: balancePct + '%', background: 'var(--action-bg)' }" />
-        </div>
       </section>
 
       <section class="card section-gap">
@@ -57,7 +50,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { showSuccessToast } from '../utils/toast'
 import request from '../utils/request'
 import PageNav from '../components/PageNav.vue'
@@ -66,11 +59,6 @@ import AppIcon from '../components/AppIcon.vue'
 const wallet = ref(null)
 const tiers = ref([])
 const flows = ref([])
-
-const balancePct = computed(() => {
-  const balance = Number(wallet.value?.balance || 0)
-  return Math.min(100, Math.max(0, balance / 10))
-})
 
 function flowName(t) { return { 1: '充值', 2: '支付', 3: '退款' }[t] }
 
@@ -126,27 +114,6 @@ onMounted(load)
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--text-1);
-}
-
-.balance-quota {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-top: 2px;
-}
-
-.quota {
-  height: 6px;
-  margin-top: 10px;
-  overflow: hidden;
-  border-radius: 9999px;
-  background: var(--bg-subtle);
-}
-
-.quota i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
 }
 
 .tier-grid {

@@ -32,7 +32,9 @@ public abstract class TraceIdJob implements Job {
             log.warn("[trace] 定时任务生成 traceId 失败，本次调度按无标记执行: {}", e.getMessage());
         }
         try {
+            log.info("正在开始{}任务", getJobName());
             handle(context);
+            log.info("{}任务已完成", getJobName());
         } finally {
             TraceIdSupport.clear();
         }
@@ -40,4 +42,6 @@ public abstract class TraceIdJob implements Job {
 
     /** 任务逻辑：traceId 已就绪，直接写业务日志即可 */
     protected abstract void handle(JobExecutionContext context);
+
+    protected abstract String getJobName();
 }

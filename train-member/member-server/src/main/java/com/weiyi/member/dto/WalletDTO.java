@@ -13,6 +13,4 @@ public class WalletDTO implements Serializable {
     private BigDecimal balance;
     /** 1 正常 0 冻结 */
     private Integer status;
-    /** 可充值剩余额度（上限 1000） */
-    private BigDecimal rechargeQuota;
 }

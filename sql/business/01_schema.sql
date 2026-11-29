@@ -102,14 +102,15 @@ CREATE TABLE b_ticket (
     KEY idx_date_train (ride_date, train_code)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = '车票表（随订单域存储）';
 
--- 退款批次（申请 → 会员域入账 → 确认；batchNo 是全链路幂等键）
+-- 退款批次（异步受理：申请 → MQ 消费/扫描重试执行入账+确认；batchNo 是全链路幂等键）
 CREATE TABLE b_refund_batch (
     id            BIGINT UNSIGNED  NOT NULL COMMENT '主键(雪花)',
     batch_no      VARCHAR(64)      NOT NULL COMMENT '退款批次号，唯一（钱包流水 biz_no / 确认幂等键）',
     order_id      BIGINT UNSIGNED  NOT NULL COMMENT '订单ID',
     member_id     BIGINT UNSIGNED  NOT NULL COMMENT '会员ID',
     refund_amount DECIMAL(10, 2)   NOT NULL COMMENT '退款总额',
-    status        TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '状态：0处理中(等钱包入账后确认) 1已确认',
+    status        TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '状态：0处理中 1已确认 2失败',
+    retry_count   TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '已重试次数',
     created_at    DATETIME         NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '申请时间',
     confirmed_at  DATETIME                  DEFAULT NULL COMMENT '确认时间',
     PRIMARY KEY (id),
@@ -119,7 +120,6 @@ CREATE TABLE b_refund_batch (
 
 -- =====================================================================
 -- ntrain 业务域（b_）—— 车次/车站基础数据、每日车次余票、订单
--- Flyway 基线 V3，在 ntrain 库执行
 -- =====================================================================
 
 -- 车次基础表

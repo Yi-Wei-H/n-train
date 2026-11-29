@@ -26,6 +26,15 @@ public class OrderProperties {
     /** 下单车次锁单次等待上限（实际等待 = min(剩余预算, 此值)） */
     private Duration createLockWaitMax = Duration.ofMillis(3000);
 
+    /** 退款重试上限（MQ 重投与扫描共享计数，穷尽置退款失败终态） */
+    private int refundMaxRetry = 3;
+
+    /** 批次卡住判定阈值：status=0 超过该时长才被扫描重驱动（正常执行秒级完成） */
+    private Duration refundStuckAfter = Duration.ofMinutes(10);
+
+    /** 退款承诺边界：status=0 超过该时长（即使计数未达上限）由扫描置失败，与 H5"30 分钟内到账"提示对齐 */
+    private Duration refundFailAfter = Duration.ofMinutes(35);
+
     public Duration payTimeout() {
         return Duration.ofMinutes(payTimeoutMinutes);
     }

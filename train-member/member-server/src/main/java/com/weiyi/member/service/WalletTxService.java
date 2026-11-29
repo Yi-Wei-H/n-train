@@ -35,9 +35,6 @@ import java.time.LocalDateTime;
 @RequiredArgsConstructor
 public class WalletTxService {
 
-    /** 钱包余额上限（与 DDL CHECK 约束一致） */
-    public static final BigDecimal BALANCE_LIMIT = BigDecimal.valueOf(1000);
-
     private final MWalletMapper walletMapper;
     private final MWalletFlowMapper flowMapper;
     private final TransactionTemplate transactionTemplate;
@@ -57,12 +54,8 @@ public class WalletTxService {
         if (wallet.getStatus() == null || wallet.getStatus() != 1) {
             throw new BusinessException(ErrorCode.WALLET_FROZEN);
         }
+        // 金额不设上限（2026-11-29 决策）：余额仅保留下限 0 由 DB CHECK 兜底，充值/退款同口径
         BigDecimal target = wallet.getBalance().add(cmd.getAmount());
-        if (target.compareTo(BALANCE_LIMIT) > 0) {
-            BigDecimal quota = BALANCE_LIMIT.subtract(wallet.getBalance()).max(BigDecimal.ZERO);
-            throw new BusinessException(ErrorCode.RECHARGE_OVER_LIMIT,
-                    "超出余额上限 1000，剩余可充额度 " + quota + " 元");
-        }
         wallet.setBalance(target);
         updateWithOptimisticLock(wallet);
         saveFlow(wallet.getMemberId(), IdUtil.nextNo("R"), StatusConsts.FLOW_RECHARGE,
@@ -90,7 +83,7 @@ public class WalletTxService {
         return wallet.getBalance();
     }
 
-    /** 入账（退款），返回入账后余额；DB CHECK 超上限时转业务异常 */
+    /** 入账（退款），返回入账后余额；余额下限由 DB CHECK 兜底（入账加钱不会触达，防御性转换） */
     public BigDecimal credit(long memberId, BigDecimal amount, String bizNo, String remark) {
         MWallet wallet = getWallet(memberId);
         BigDecimal before = wallet.getBalance();
@@ -98,7 +91,7 @@ public class WalletTxService {
         try {
             updateWithOptimisticLock(wallet);
         } catch (DataIntegrityViolationException e) {
-            throw new BusinessException(ErrorCode.RECHARGE_OVER_LIMIT, "退款后余额将超上限，请联系客服");
+            throw new BusinessException(ErrorCode.SYSTEM_ERROR, "钱包余额更新失败，请稍后重试");
         }
         saveFlow(memberId, IdUtil.nextNo("F"), StatusConsts.FLOW_REFUND,
                 amount, before, wallet.getBalance(), bizNo, remark);
@@ -199,7 +192,6 @@ public class WalletTxService {
         dto.setMemberId(wallet.getMemberId());
         dto.setBalance(wallet.getBalance());
         dto.setStatus(wallet.getStatus());
-        dto.setRechargeQuota(BALANCE_LIMIT.subtract(wallet.getBalance()).max(BigDecimal.ZERO));
         return dto;
     }
 }

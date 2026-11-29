@@ -110,7 +110,7 @@ import request from '../../utils/request'
 
 const STATUS_NAME = { 0: '待支付', 1: '已支付', 2: '已出行', 3: '已完成', 4: '已取消', 5: '退款中', 6: '已关闭' }
 const STATUS_TYPE = { 0: 'warning', 1: 'primary', 2: 'success', 3: 'success', 4: 'info', 5: 'danger', 6: 'info' }
-const ITEM_NAME = { 0: '待支付', 1: '已支付', 2: '已出行', 3: '退票中', 4: '已退票' }
+const ITEM_NAME = { 0: '待支付', 1: '已支付', 2: '已出行', 3: '退票中', 4: '已退票', 5: '退款失败' }
 
 const rows = ref([])
 const total = ref(0)

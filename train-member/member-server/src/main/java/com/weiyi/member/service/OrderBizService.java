@@ -6,10 +6,14 @@ import com.weiyi.common.core.exception.BusinessException;
 import com.weiyi.common.core.util.BizAssert;
 import com.weiyi.common.core.exception.ErrorCode;
 import com.weiyi.common.core.result.PageResult;
+import com.weiyi.common.mq.core.MqConst;
+import com.weiyi.common.mq.core.MqSender;
+import com.weiyi.common.mq.event.RefundRetryEvent;
 import com.weiyi.common.redis.constant.RedisKeys;
 import com.weiyi.common.redis.ratelimit.SlidingWindowRateLimiter;
 import com.weiyi.common.redis.service.RedisService;
 import com.weiyi.common.security.context.LoginContext;
+import com.weiyi.member.api.dto.RefundCreditRetryCmd;
 import com.weiyi.member.config.MemberProperties;
 import com.weiyi.member.infra.entity.MPassenger;
 import com.weiyi.member.infra.entity.MWalletFlow;
@@ -44,8 +48,9 @@ import java.util.stream.Collectors;
  * <ul>
  *   <li>下单：频次/验证码 → 校验乘车人归属并快照 → 订单域（内部同步锁座）→ 失效余票缓存</li>
  *   <li>支付：payable 校验 → 钱包幂等扣款 → 订单域确认；确认失败且订单未支付 → 钱包冲正（补偿）</li>
- *   <li>退款：订单域申请 → 钱包幂等入账 → 订单域确认（事务消息释放座位）；
- *       确认中断由对账扫描重试（Quartz 每分钟）</li>
+ *   <li>退款：异步受理——订单域申请（明细转退款中）+ 投递执行消息即返回；入账与确认由
+ *       business 消费 T_REFUND_RETRY 驱动（失败延迟重投，重试穷尽置退款失败终态），
+ *       扫描兜底（见 doc/design/退票异步受理设计.md）</li>
  *   <li>关单：订单域延迟消息主路径 + 本服务兜底扫描</li>
  * </ul>
  * 支付时限对齐 RocketMQ 固定延迟档位：默认 10 分钟（订单域 14 档）。
@@ -65,6 +70,7 @@ public class OrderBizService {
     private final MemberProperties properties;
     private final MemberUserService memberUserService;
     private final SlidingWindowRateLimiter slidingWindowRateLimiter;
+    private final MqSender mqSender;
 
     // ==================== 下单 ====================
 
@@ -158,13 +164,18 @@ public class OrderBizService {
         return result;
     }
 
-    // ==================== 退票（申请 → 入账 → 确认；对账扫描兜底） ====================
+    // ==================== 退票（异步受理：申请 → 投递执行消息；执行侧 business 消费驱动，扫描兜底） ====================
 
+    /**
+     * 退票受理：只做校验、申请（明细转退款中 + 批次落库）与执行消息投递，立即返回受理成功。
+     * 入账与确认由 business 消费 T_REFUND_RETRY 驱动（失败延迟重投，重试穷尽置退款失败终态）；
+     * 发送失败不阻断受理，train-task RefundStuckSweepJob 扫描兜底。
+     */
     public RefundResultDTO refund(long orderId, List<Long> itemIds) {
         long memberId = LoginContext.requireMemberId();
         OrderDTO order = orderApi.detail(orderId, null);
         BizAssert.notNull(order, ErrorCode.ORDER_NOT_EXISTS);
-        log.info("退票编排开始：member={} orderId={} orderNo={} 退 {} 张明细 {}",
+        log.info("退票受理：member={} orderId={} orderNo={} 退 {} 张明细 {}",
                 memberId, orderId, order.getOrderNo(), itemIds.size(), itemIds);
         RefundApplyCmd applyCmd = new RefundApplyCmd();
         applyCmd.setMemberId(memberId);
@@ -178,24 +189,16 @@ public class OrderBizService {
         // ① 订单域申请（明细转退款中，生成退款批次；归属/到时校验在订单域）
         RefundBatchDTO batch = orderApi.applyRefund(applyCmd);
 
-        // ② 本域本地事务：钱包幂等入账（batchNo 幂等键，重试不重复入账）
-        //    入账对象 = 原购票人（下单人），不是当前操作者
-        walletTxService.creditIdempotent(order.getMemberId(), batch.getRefundAmount(), batch.getBatchNo(),
-                "退票 " + batch.getItemIds().size() + " 张 " + batch.getOrderNo());
+        // ② 投递执行消息（入账+确认由 business 消费驱动）；发送失败不阻断受理，扫描兜底
+        RefundRetryEvent event = new RefundRetryEvent();
+        event.setBatchNo(batch.getBatchNo());
+        mqSender.sendQuietly(MqConst.TOPIC_REFUND_RETRY, null, batch.getBatchNo(), event);
 
-        // ③ 订单域确认（本地事务 + 事务消息释放座位）；失败留给对账扫描重试，钱已到账不回退
-        RefundResultDTO result;
-        try {
-            result = orderApi.confirmRefund(batch.getBatchNo());
-        } catch (Exception e) {
-            log.warn("退款确认暂未完成，等待对账扫描重试：batchNo={} err={}", batch.getBatchNo(), e.getMessage());
-            result = new RefundResultDTO();
-            result.setOrderId(orderId);
-            result.setRefundedAmount(batch.getRefundAmount());
-            result.setRefundedItemIds(batch.getItemIds());
-        }
-        // ④ 缓存失效（座位释放已在订单域确认事务内本地完成，这里提前失效余票缓存即可）
-        ticketBizService.evictTicketCache(order.getRideDate(), order.getFromStation(), order.getToStation());
+        // ③ 受理响应：金额/明细为受理快照，到账以异步执行结果为准（页面轮询详情查看进度）
+        RefundResultDTO result = new RefundResultDTO();
+        result.setOrderId(orderId);
+        result.setRefundedAmount(batch.getRefundAmount());
+        result.setRefundedItemIds(batch.getItemIds());
         result.setBalanceAfter(walletTxService.getWallet(order.getMemberId()).getBalance());
         return result;
     }
@@ -224,6 +227,15 @@ public class OrderBizService {
             log.info("对账扫描补确认退款批次 {} 个", confirmed);
         }
         return confirmed;
+    }
+
+    /** 退款入账重试（business 退款重试驱动调用，退票异步受理执行侧）：按 batchNo 幂等入账 */
+    public BigDecimal retryRefundCredit(RefundCreditRetryCmd cmd) {
+        BizAssert.notNull(cmd.getBatchNo(), ErrorCode.PARAM_ERROR);
+        BizAssert.notNull(cmd.getMemberId(), ErrorCode.PARAM_ERROR);
+        BizAssert.isTrue(cmd.getAmount() != null && cmd.getAmount().signum() > 0, ErrorCode.PARAM_ERROR);
+        return walletTxService.creditIdempotent(cmd.getMemberId(), cmd.getAmount(), cmd.getBatchNo(),
+                "退款重试入账 " + cmd.getBatchNo());
     }
 
     // ==================== 取消 / 查询 ====================

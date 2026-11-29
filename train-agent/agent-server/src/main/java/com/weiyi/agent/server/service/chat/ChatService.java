@@ -203,6 +203,7 @@ public class ChatService {
             // 返回有效分支的 FSM 状态（clarify 轮保持 IDLE），供工具门禁与场景模板共同消费
             String branchFsm = resolveBranch(userId, conversationId, context);
             PromptScene branchScene = sceneOf(branchFsm);
+            log.info("本轮会话路由状态：{}",branchScene.key());
 
             // 分支上下文（工具由分支白名单随请求注册，身份经 toolContext 服务端注入，不进模型 schema；
             // 工具按 FSM 状态串门禁，与 ToolExecutionContext.state 对齐）

@@ -27,4 +27,9 @@ public class OrderCloseSweepJob extends TraceIdJob {
             log.warn("关单兜底任务异常: {}", e.getMessage());
         }
     }
+
+    @Override
+    protected String getJobName() {
+        return "关单兜底";
+    }
 }

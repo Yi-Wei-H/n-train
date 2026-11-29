@@ -24,7 +24,7 @@ public class MemberProperties {
     /** 模拟短信：把短信验证码回显到发送接口响应（接入真实短信网关后关闭） */
     private boolean mockSmsEcho = true;
 
-    /** 充值档位（元），即充即到账，余额上限 1000 由数据端校验 */
+    /** 充值档位（元），即充即到账；金额不设上限（余额仅 DB CHECK 保留下限 0） */
     private List<BigDecimal> rechargeTiers = List.of(
             BigDecimal.TEN, BigDecimal.valueOf(30), BigDecimal.valueOf(50),
             BigDecimal.valueOf(100), BigDecimal.valueOf(200), BigDecimal.valueOf(500));

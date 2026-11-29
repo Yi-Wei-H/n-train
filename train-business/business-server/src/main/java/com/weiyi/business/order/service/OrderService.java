@@ -409,10 +409,10 @@ public class OrderService {
                     BizAssert.isTrue(Objects.equals(item.getIdCardNo(), operatorIdCard),
                             ErrorCode.ITEM_NOT_REFUNDABLE, "仅可退本人车票");
                 }
-                // 条件更新保证并发重复申请只有一次生效
+                // 条件更新保证并发重复申请只有一次生效（已支付/退款失败可退——失败终态可重新发起退票）
                 int rows = itemMapper.update(null, Wrappers.<BOrderItem>lambdaUpdate()
                         .eq(BOrderItem::getId, id)
-                        .eq(BOrderItem::getItemStatus, StatusConsts.ITEM_PAID)
+                        .in(BOrderItem::getItemStatus, StatusConsts.ITEM_PAID, StatusConsts.ITEM_REFUND_FAILED)
                         .set(BOrderItem::getItemStatus, StatusConsts.ITEM_REFUNDING)
                         .set(BOrderItem::getRefundBatchNo, batchNo));
                 BizAssert.isTrue(rows == 1, ErrorCode.ITEM_NOT_REFUNDABLE, "明细 " + id + " 不可退");
@@ -425,6 +425,7 @@ public class OrderService {
             batch.setMemberId(cmd.getMemberId());
             batch.setRefundAmount(totalRefund);
             batch.setStatus(0);
+            batch.setRetryCount(0);
             batch.setCreatedAt(LocalDateTime.now());
             refundBatchMapper.insert(batch);
 
