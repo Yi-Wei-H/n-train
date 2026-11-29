@@ -49,6 +49,11 @@ export const useUserStore = defineStore('user', {
       this.member = null
       localStorage.removeItem('ntrain-web-token')
       localStorage.removeItem('ntrain-web-member')
+      try {
+        sessionStorage.removeItem('ntrain-web-ai-draft')
+      } catch (e) {
+        // storage 不可用时无需清理
+      }
     }
   }
 })

@@ -183,7 +183,7 @@ const loading = ref(true)
 const title = ref(TITLE_PLACEHOLDER)
 const conversationId = ref(null)
 const cards = ref([])
-const draft = ref('')
+const draft = ref(readDraft())
 const replying = ref(false)
 const disabled = ref(false)
 const disabledReason = ref('')
@@ -290,6 +290,7 @@ onMounted(async () => {
     loading.value = false
     // 历史渲染完成后定位到底部（聊天页惯例：进页即见最新消息）
     await scrollToBottomForced()
+    nextTick(autoGrow)
   }
 })
 
@@ -642,6 +643,32 @@ function scrollBottom() {
 }
 
 watch(draft, () => nextTick(autoGrow))
+
+// ---------- 输入草稿缓存 ----------
+
+const DRAFT_KEY = 'ntrain-web-ai-draft'
+
+/** 读草稿；隐私模式等 storage 不可用时按没有草稿处理 */
+function readDraft() {
+  try {
+    return sessionStorage.getItem(DRAFT_KEY) || ''
+  } catch (e) {
+    return ''
+  }
+}
+
+/** 写草稿；空串即移除。storage 不可用时静默跳过，不影响输入 */
+watch(draft, (value) => {
+  try {
+    if (value) {
+      sessionStorage.setItem(DRAFT_KEY, value)
+    } else {
+      sessionStorage.removeItem(DRAFT_KEY)
+    }
+  } catch (e) {
+    // 忽略：草稿缓存是增强能力，写入失败不阻断对话
+  }
+})
 
 // 自适应高度 1-4 行，超出内部滚动
 function autoGrow() {
