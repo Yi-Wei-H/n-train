@@ -14,24 +14,25 @@
 
 <style scoped>
 .page-note-btn {
-  width: 32px;
-  height: 32px;
+  width: 20px;
+  height: 20px;
   display: grid;
   place-items: center;
+  padding: 0;
   border: 0;
-  border-radius: var(--r-control);
+  border-radius: 50%;
   background: transparent;
-  color: var(--text-2);
-  cursor: help;
+  color: var(--text-3);
+  cursor: pointer;
   transition: background-color var(--dur), color var(--dur);
 }
 
 .page-note-icon {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 2;
+  stroke-width: 1.75;
   stroke-linecap: round;
   stroke-linejoin: round;
 }

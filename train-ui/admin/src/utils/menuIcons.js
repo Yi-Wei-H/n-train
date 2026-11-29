@@ -7,6 +7,7 @@ import {
   Files,
   Grid,
   MagicStick,
+  Memo,
   Menu,
   Postcard,
   Setting,
@@ -36,6 +37,7 @@ const ICONS = {
   preset: Files,
   chat: ChatDotRound,
   card: Postcard,
+  memory: Memo,
   chart: DataLine,
   user: User,
   peoples: UserFilled

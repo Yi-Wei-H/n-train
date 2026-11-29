@@ -27,6 +27,7 @@ class MemoryDocumentServiceTest {
 
     private AMemoryNoteMapper noteMapper;
     private AUserMemoryDeepMapper deepMapper;
+    private AMessageMapper messageMapper;
     private MemoryService memoryService;
     private MemoryDocumentService service;
 
@@ -34,9 +35,10 @@ class MemoryDocumentServiceTest {
     void setUp() {
         noteMapper = mock(AMemoryNoteMapper.class);
         deepMapper = mock(AUserMemoryDeepMapper.class);
+        messageMapper = mock(AMessageMapper.class);
         memoryService = mock(MemoryService.class);
         service = new MemoryDocumentService(noteMapper, deepMapper,
-                mock(AMessageMapper.class), mock(MemoryTaskOutboxService.class), memoryService,
+                messageMapper, mock(MemoryTaskOutboxService.class), memoryService,
                 new MemoryCommandValidator(new AgentProperties()), new AgentProperties());
         when(memoryService.taskAlive(7L, 3)).thenReturn(true);
     }
@@ -149,5 +151,29 @@ class MemoryDocumentServiceTest {
         when(noteMapper.insertIfAbsent(7L, "- x", 900L)).thenReturn(0);
 
         assertEquals(MemoryWriteResult.VERSION_CONFLICT, service.saveNoteByTask(7L, "- x", 3, null, 900L));
+    }
+
+    @Test
+    @DisplayName("清空深记忆：只重置深记忆的整理位置并递增纪元，记忆笔记不动")
+    void clearDeepOnlyTouchesDeep() {
+        when(messageMapper.selectLatestIdByUser(7L)).thenReturn(900L);
+
+        service.clearDeep(7L);
+
+        verify(deepMapper).resetForClear(7L, 900L);
+        verify(noteMapper, never()).resetForClear(anyLong(), anyLong());
+        verify(memoryService).bumpEpoch(7L);
+    }
+
+    @Test
+    @DisplayName("清空记忆笔记：只重置笔记的整理位置并递增纪元，深记忆不动；没有消息时整理位置为 0")
+    void clearNoteOnlyTouchesNote() {
+        when(messageMapper.selectLatestIdByUser(7L)).thenReturn(null);
+
+        service.clearNote(7L);
+
+        verify(noteMapper).resetForClear(7L, 0L);
+        verify(deepMapper, never()).resetForClear(anyLong(), anyLong());
+        verify(memoryService).bumpEpoch(7L);
     }
 }

@@ -276,6 +276,9 @@
 .search-card .el-form--inline .search-note {
   margin-left: auto;
   align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
 }
 
 .page-note-popper.el-popper {
@@ -752,6 +755,82 @@ code {
   font-size: 13px;
   letter-spacing: 2px;
   color: var(--text-1);
+}
+
+/* ---------- 开关 ---------- */
+/* 列表内的即时开关：状态写在 aria-checked 上；请求中 aria-busy 锁连点，不换成 loading 图标 */
+.switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 30px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--control-off);
+  cursor: pointer;
+  transition: background-color var(--dur) var(--ease);
+}
+
+.switch::before {
+  content: "";
+  position: absolute;
+  inset: -5px -4px;
+}
+
+.switch i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+
+.switch[aria-checked="true"] {
+  background: var(--action-bg);
+}
+
+.switch[aria-checked="true"] i {
+  background: var(--action-fg);
+  transform: translateX(12px);
+}
+
+/* 表格成排用：轨道 26×16 */
+.switch.sm {
+  width: 26px;
+  height: 16px;
+}
+
+.switch.sm i {
+  width: 12px;
+  height: 12px;
+}
+
+.switch.sm[aria-checked="true"] i {
+  transform: translateX(10px);
+}
+
+/* 不该抢眼的成排开关：开启为深灰，状态语义交给徽章 */
+.switch.neutral[aria-checked="true"] {
+  background: var(--text-2);
+}
+
+.switch.neutral[aria-checked="true"] i {
+  background: var(--bg-card);
+}
+
+.switch[disabled] {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+.switch[aria-busy="true"] {
+  opacity: .7;
+  cursor: progress;
 }
 
 /* ---------- 窄屏 ---------- */

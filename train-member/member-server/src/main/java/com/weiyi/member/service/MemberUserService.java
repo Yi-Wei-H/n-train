@@ -112,12 +112,16 @@ public class MemberUserService {
     public PageResult<MemberDTO> page(MemberQuery query) {
         Page<MUser> page = userMapper.selectPage(new Page<>(query.getPageNum(), query.getPageSize()),
                 Wrappers.<MUser>lambdaQuery()
+                        .eq(query.getId() != null, MUser::getId, query.getId())
+                        .like(query.getNickname() != null && !query.getNickname().isBlank(),
+                                MUser::getNickname, query.getNickname())
                         .like(query.getPhone() != null && !query.getPhone().isBlank(),
                                 MUser::getPhone, query.getPhone())
                         .eq(query.getStatus() != null, MUser::getStatus, query.getStatus())
                         .orderByDesc(MUser::getCreatedAt));
-        log.info("会员分页查询：phone={} status={} 第 {} 页 命中 {} 条/共 {} 条",
-                query.getPhone(), query.getStatus(), query.getPageNum(), page.getRecords().size(), page.getTotal());
+        log.info("会员分页查询：id={} nickname={} phone={} status={} 第 {} 页 命中 {} 条/共 {} 条",
+                query.getId(), query.getNickname(), query.getPhone(), query.getStatus(),
+                query.getPageNum(), page.getRecords().size(), page.getTotal());
         return PageUtils.convert(page, this::toDTO);
     }
 

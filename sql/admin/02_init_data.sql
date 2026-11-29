@@ -83,7 +83,8 @@ INSERT INTO sys_menu (id, parent_id, menu_name, menu_type, perms, path, componen
 (330, 300, '用户授权', 'C', 'a:user-model:list',   'user-model',   'agent/userModel',    'people',  3, 1, 1),
 (340, 300, '会话管理', 'C', 'a:conversation:list', 'conversation', 'agent/conversation', 'chat',    4, 1, 1),
 (350, 300, '便捷卡片', 'C', 'a:card:list',         'card',         'agent/card',         'card',    5, 1, 1),
-(360, 300, '用量统计', 'C', 'a:usage:list',        'usage',        'agent/usage',        'chart',   6, 1, 1);
+(360, 300, '用量统计', 'C', 'a:usage:list',        'usage',        'agent/usage',        'chart',   6, 1, 1),
+(370, 300, '用户记忆', 'C', 'a:user-memory:list',  'user-memory',  'agent/userMemory',   'memory',  7, 1, 1);
 
 INSERT INTO sys_menu (id, parent_id, menu_name, menu_type, perms, order_num, status) VALUES
 (311, 310, '新增/编辑模型', 'F', 'a:model:save',                    1, 1),
@@ -97,6 +98,8 @@ INSERT INTO sys_menu (id, parent_id, menu_name, menu_type, perms, order_num, sta
 (342, 340, '重新生成标题',  'F', 'a:conversation:regenerate-title', 2, 1),
 (343, 340, '删除会话',      'F', 'a:conversation:delete',           3, 1),
 (351, 350, '新增/编辑卡片', 'F', 'a:card:save',                     1, 1),
-(352, 350, '删除卡片',      'F', 'a:card:delete',                   2, 1);
+(352, 350, '删除卡片',      'F', 'a:card:delete',                  2, 1),
+(371, 370, '清空记忆',      'F', 'a:user-memory:clear',             1, 1),
+(372, 370, '切换记忆开关',  'F', 'a:user-memory:setting',           2, 1);
 
 -- ---------- 车站（电报码为业务主标识） ----------

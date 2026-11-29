@@ -55,6 +55,13 @@ const router = createRouter({
           name: 'agentMessage',
           component: () => import('../views/agent/message.vue'),
           meta: { title: '会话消息' }
+        },
+        // 用户记忆详情子页：从用户记忆列表或会员管理跳入，不进菜单
+        {
+          path: 'agent/user-memory/detail',
+          name: 'agentUserMemoryDetail',
+          component: () => import('../views/agent/userMemoryDetail.vue'),
+          meta: { title: '用户记忆详情' }
         }
       ]
     }

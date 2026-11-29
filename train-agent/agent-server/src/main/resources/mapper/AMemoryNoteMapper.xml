@@ -43,4 +43,15 @@
         WHERE a_memory_note.deleted = 0
     </insert>
 
+    <!-- 管理端列表的批量概览：只取更新时间与是否有内容，不回传正文；已逻辑删除的不算有记录 -->
+    <select id="selectOverviewByUserIds" resultType="com.weiyi.agent.server.dto.AMemoryDocOverviewDTO">
+        SELECT user_id,
+               updated_at,
+               content &lt;&gt; '' AS has_content
+        FROM a_memory_note
+        WHERE deleted = 0
+          AND user_id IN
+        <foreach collection="userIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+
 </mapper>

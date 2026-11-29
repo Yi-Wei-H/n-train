@@ -1,5 +1,7 @@
 package com.weiyi.agent.server.service.memory;
 
+import com.weiyi.agent.api.dto.AUserMemoryDocDTO;
+import com.weiyi.agent.api.dto.AUserMemoryViewDTO;
 import com.weiyi.agent.server.config.AgentProperties;
 import com.weiyi.agent.server.constant.AgentConstants;
 import com.weiyi.agent.server.dto.AMemoryDocDTO;
@@ -95,6 +97,26 @@ public class MemoryDocumentService {
         return view;
     }
 
+    /**
+     * 管理端视图：与用户侧 view 同源（deepOf/noteOf），但只回展示需要的字段，
+     * 开关状态只回布尔——管理员对记忆只读，不暴露版本、纪元等内部值。
+     * phone/nickname 不在这里填：记忆表只有 userId，由 admin 侧调 member 服务补全。
+     */
+    public AUserMemoryViewDTO adminView(Long userId) {
+        AUserMemoryDeep deep = deepOf(userId);
+        AMemoryNote note = noteOf(userId);
+        AUserMemoryViewDTO view = new AUserMemoryViewDTO();
+        view.setUserId(userId);
+        view.setDeep(deep == null
+                ? emptyAdminDoc()
+                : adminDoc(deep.getContent(), deep.getUpdatedAt(), deep.getLastDreamAt()));
+        view.setNote(note == null
+                ? emptyAdminDoc()
+                : adminDoc(note.getContent(), note.getUpdatedAt(), null));
+        view.setEnabled(memoryService.enabled(userId));
+        return view;
+    }
+
     // ---------------- 用户直接编辑 ----------------
 
     /**
@@ -165,6 +187,25 @@ public class MemoryDocumentService {
         deepMapper.resetForClear(userId, coveredTo);
         memoryService.bumpEpoch(userId);
         log.info("[memory] 记忆已清空：userId={}, 整理位置移到 {}", userId, coveredTo);
+    }
+
+    /**
+     * 清空深记忆：仅深记忆置空、dream 整理位置移到当前最新消息并递增纪元作废在途任务；记忆笔记不受影响。
+     * 此前深记忆位置之后的消息不会再次进入 dream。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void clearDeep(Long userId) {
+        deepMapper.resetForClear(userId, latestCoveredTo(userId));
+        memoryService.bumpEpoch(userId);
+        log.info("[memory] 深记忆已清空：userId={}", userId);
+    }
+
+    /** 清空记忆笔记：仅笔记置空、笔记整理位置移到当前最新消息并递增纪元作废在途任务；深记忆不受影响 */
+    @Transactional(rollbackFor = Exception.class)
+    public void clearNote(Long userId) {
+        noteMapper.resetForClear(userId, latestCoveredTo(userId));
+        memoryService.bumpEpoch(userId);
+        log.info("[memory] 记忆笔记已清空：userId={}", userId);
     }
 
     // ---------------- 笔记更新的触发 ----------------
@@ -275,5 +316,23 @@ public class MemoryDocumentService {
         doc.setUpdatedAt(updatedAt);
         doc.setLastDreamAt(lastDreamAt);
         return doc;
+    }
+
+    /** 当前最新消息 id 作为清空后的整理位置（此前的消息不再进入记忆）；一条消息都没有则为 0 */
+    private long latestCoveredTo(Long userId) {
+        Long latestId = messageMapper.selectLatestIdByUser(userId);
+        return latestId == null ? 0L : latestId;
+    }
+
+    private AUserMemoryDocDTO adminDoc(String content, LocalDateTime updatedAt, LocalDateTime lastDreamAt) {
+        AUserMemoryDocDTO doc = new AUserMemoryDocDTO();
+        doc.setContent(content == null ? "" : content);
+        doc.setUpdatedAt(updatedAt);
+        doc.setLastDreamAt(lastDreamAt);
+        return doc;
+    }
+
+    private AUserMemoryDocDTO emptyAdminDoc() {
+        return adminDoc(null, null, null);
     }
 }

@@ -1,8 +1,11 @@
 package com.weiyi.agent.server.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.weiyi.agent.server.dto.AMemoryDocOverviewDTO;
 import com.weiyi.agent.server.entity.AUserMemoryDeep;
 import org.apache.ibatis.annotations.Param;
+
+import java.util.List;
 
 /** 深记忆 mapper：常规读取走 MP，条件写入与 dream 收尾的 SQL 写在 resources/mapper/AUserMemoryDeepMapper.xml。 */
 public interface AUserMemoryDeepMapper extends BaseMapper<AUserMemoryDeep> {
@@ -26,4 +29,7 @@ public interface AUserMemoryDeepMapper extends BaseMapper<AUserMemoryDeep> {
 
     /** 清空记忆后的复位：正文置空、整理位置移到 coveredId；没有记录则建记录 */
     int resetForClear(@Param("userId") Long userId, @Param("coveredId") Long coveredId);
+
+    /** 管理端列表批量概览：按用户 ID 取更新时间与是否有内容，不回传正文；没有记录的用户不返回 */
+    List<AMemoryDocOverviewDTO> selectOverviewByUserIds(@Param("userIds") List<Long> userIds);
 }

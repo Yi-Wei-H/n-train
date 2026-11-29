@@ -24,8 +24,18 @@
           </template>
         </el-table-column>
         <el-table-column prop="createdAt" label="注册时间" min-width="190" class-name="mono" />
-        <el-table-column label="操作" width="110" align="center" fixed="right">
+        <el-table-column label="操作" width="150" align="center" fixed="right">
           <template #default="{ row }">
+            <el-tooltip content="查看记忆" placement="top" :show-after="0">
+              <el-button
+                class="row-action"
+                text
+                circle
+                v-perm="'a:user-memory:list'"
+                aria-label="查看记忆"
+                @click="viewMemory(row)"
+              ><el-icon><Memo /></el-icon></el-button>
+            </el-tooltip>
             <el-popconfirm
               :title="row.status === 1 ? '确认禁用该会员？' : '确认恢复该会员？'"
               @confirm="toggle(row)"
@@ -78,10 +88,12 @@
 
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import request from '../../utils/request'
 import { maskPhone } from '../../utils/mask'
 
+const router = useRouter()
 const rows = ref([])
 const total = ref(0)
 const loading = ref(false)
@@ -109,6 +121,11 @@ async function toggle(row) {
 async function resetPwd(row) {
   await request.put(`/member/${row.id}/password`)
   ElMessage.success('已重置为默认密码')
+}
+
+/** 跳用户记忆详情并带入 userId 自动加载 */
+function viewMemory(row) {
+  router.push({ path: '/agent/user-memory/detail', query: { userId: String(row.id) } })
 }
 
 onMounted(load)

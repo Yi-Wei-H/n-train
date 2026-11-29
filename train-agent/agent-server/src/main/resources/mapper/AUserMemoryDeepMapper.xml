@@ -33,4 +33,14 @@
             version = a_user_memory_deep.version + 1, updated_at = now()
     </insert>
 
+    <!-- 管理端列表的批量概览：只取更新时间与是否有内容，不回传正文 -->
+    <select id="selectOverviewByUserIds" resultType="com.weiyi.agent.server.dto.AMemoryDocOverviewDTO">
+        SELECT user_id,
+               updated_at,
+               content &lt;&gt; '' AS has_content
+        FROM a_user_memory_deep
+        WHERE user_id IN
+        <foreach collection="userIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+
 </mapper>
