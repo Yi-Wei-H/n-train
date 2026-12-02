@@ -24,6 +24,7 @@ import com.weiyi.agent.server.ai.safety.StreamScrubber;
 import com.weiyi.agent.server.ai.safety.ThinkTagStripper;
 import com.weiyi.agent.server.ai.provider.TokenUsage;
 import com.weiyi.agent.server.ai.tool.OrderQueryTools;
+import com.weiyi.agent.server.ai.tool.OperationQueryTools;
 import com.weiyi.agent.server.ai.tool.PassengerTools;
 import com.weiyi.agent.server.ai.tool.PrepareTools;
 import com.weiyi.agent.server.ai.tool.TicketQueryTools;
@@ -66,6 +67,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -100,6 +102,7 @@ public class ChatService {
     private final PassengerTools passengerTools;
     private final PrepareTools prepareTools;
     private final OrderQueryTools orderQueryTools;
+    private final OperationQueryTools operationQueryTools;
     private final AccountConversationService accountConversationService;
     private final ScheduledExecutorService titleProbeScheduler;
 
@@ -208,11 +211,13 @@ public class ChatService {
             // 分支上下文（工具由分支白名单随请求注册，身份经 toolContext 服务端注入，不进模型 schema；
             // 工具按 FSM 状态串门禁，与 ToolExecutionContext.state 对齐）
             List<Message> messages = buildBranchContext(branchScene, conversationId, userId, context, cardData);
+            // 每轮一个请求标识：本轮所有工具调用共用，预检据此识别"同一轮里的第二次预检"
+            final String turnId = UUID.randomUUID().toString();
             ChatClient.ChatClientRequestSpec promptSpec = llmProviderRegistry
                     .getChatClientWithoutSafeguard(currentModel.getId())
                     .prompt()
                     .toolContext(Map.of(ToolContexts.KEY, new ToolExecutionContext(
-                            userId, conversationId, TraceIdSupport.current(), branchFsm, null)));
+                            userId, conversationId, turnId, branchFsm, null)));
             registerBranchTools(promptSpec, branchScene);
 
             String traceId = TraceIdSupport.current();
@@ -260,9 +265,9 @@ public class ChatService {
                             () -> chatExecutor.execute(() -> withTrace(traceId, () -> {
                                 cancelProbe(titleProbe);
                                 try {
-                                    finishRound(conversationId, userId, currentModel.getId(),
-                                            cardId, context, maskedContext, start, TokenUsage.of(lastUsage.get()),
-                                            emitter, clientGone, scrubber, stripper, stripThinking, clientRequestId, memoryAllowed);
+                    finishRound(conversationId, userId, currentModel.getId(),
+                            cardId, context, maskedContext, start, TokenUsage.of(lastUsage.get()),
+                            emitter, clientGone, scrubber, stripper, stripThinking, clientRequestId, memoryAllowed, turnId);
                                 } catch (Exception e) {
                                     abortRound(conversationId, userId, clientRequestId, emitter, clientGone, e);
                                 }
@@ -311,8 +316,13 @@ public class ChatService {
      * CONTINUE 留当前分支、SWITCH 清任务实体后重新路由、SIDE 仅查票有效（服务端已归一为 CONTINUE）。
      * 路由/切换结构化失败分别降级 chat / CONTINUE，不阻断主回复。
      * 返回有效分支的 FSM 状态（工具门禁按此比对）；clarify 意图保持 IDLE，下轮重新路由。
+     * 例外：问"你记得我什么"这类记忆提问固定走 chat——记忆文档只有 chat 模板装配，
+     * 该轮不调路由与切换模型、不改任务状态，下一轮回到原任务。
      */
     private String resolveBranch(Long userId, Long conversationId, String currentInput) {
+        if (memoryCommandService.isMemoryQuery(currentInput)) {
+            return AgentConstants.FSM_CHAT;
+        }
         WorkState workState = workMemoryStore.getState(conversationId);
         if (AgentConstants.FSM_IDLE.equals(workState.getState())) {
             String intent = intentRouterService.route(userId, conversationId, currentInput);
@@ -354,21 +364,25 @@ public class ChatService {
         };
     }
 
-    /** 分支工具白名单：CHAT/CLARIFY 无业务工具；查询=站点/车票/详情；购票=查询+乘车人+预检；退票=订单+预检。execute 永不注册 */
+    /**
+     * 分支工具白名单：CHAT 只挂确认单查询（回答"买到了吗""办到哪一步"，不能下单）；CLARIFY 无工具；
+     * 查询=站点/车票/详情；购票=查询+乘车人+预检+确认单查询；退票=订单+预检。execute 永不注册
+     */
     private void registerBranchTools(ChatClient.ChatClientRequestSpec spec, PromptScene scene) {
         switch (scene) {
             case QUERY -> spec.tools(ticketQueryTools);
-            case BUY -> spec.tools(ticketQueryTools, passengerTools, prepareTools);
+            case BUY -> spec.tools(ticketQueryTools, passengerTools, prepareTools, operationQueryTools);
             case REFUND -> spec.tools(orderQueryTools, prepareTools);
+            case CHAT -> spec.tools(operationQueryTools);
             default -> {
-                // CHAT / CLARIFY：不注册业务工具
+                // CLARIFY：不注册业务工具
             }
         }
     }
 
     /**
      * 分支上下文组装：system 经装配器追加安全常量；各分支按模板槽位渲染——
-     * 深记忆与记忆笔记（仅 chat，全文注入，记忆关闭时不注入）与卡片数据段以随机边界包裹，
+     * 深记忆（chat / 查票 / 购票）与记忆笔记（仅 chat）全文注入，记忆关闭时不注入；卡片数据段以随机边界包裹，
      * 历史与本轮输入渲染前净化；业务分支注入服务端当前日期与任务状态摘要，"明天/后天"由模型按此换算。
      */
     private List<Message> buildBranchContext(PromptScene scene, Long conversationId, Long userId,
@@ -377,24 +391,28 @@ public class ChatService {
         List<Message> messages = new ArrayList<>();
         messages.add(new SystemMessage(promptAssembler.secureSystem(
                 promptTemplates.system(scene).render(), true)));
+        MemoryDocumentService.Documents docs = memoryDocumentService.documentsForPrompt(userId);
         String userPrompt = switch (scene) {
             case CLARIFY -> promptTemplates.user(scene).render(Map.of(
                     "historyMessages", sanitizedHistory(conversationId),
                     "userContent", PromptSanitizer.sanitize(currentInput)));
-            case QUERY, BUY, REFUND -> promptTemplates.user(scene).render(Map.of(
+            case QUERY, BUY -> promptTemplates.user(scene).render(Map.of(
+                    "currentDate", LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")),
+                    "longTermMemory", promptAssembler.wrap("memory", docs.deep()),
+                    "taskState", promptAssembler.wrap("tool", branchTaskSummary(conversationId)),
+                    "historyMessages", sanitizedHistory(conversationId),
+                    "userContent", PromptSanitizer.sanitize(currentInput)));
+            case REFUND -> promptTemplates.user(scene).render(Map.of(
                     "currentDate", LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")),
                     "taskState", promptAssembler.wrap("tool", branchTaskSummary(conversationId)),
                     "historyMessages", sanitizedHistory(conversationId),
                     "userContent", PromptSanitizer.sanitize(currentInput)));
-            default -> {
-                MemoryDocumentService.Documents docs = memoryDocumentService.documentsForPrompt(userId);
-                yield promptTemplates.user(scene).render(Map.of(
-                        "longTermMemory", promptAssembler.wrap("memory", docs.deep()),
-                        "conversationSummary", promptAssembler.wrap("summary", docs.note()),
-                        "historyMessages", sanitizedHistory(conversationId),
-                        "cardData", cardRound ? promptAssembler.wrap("card", cardData) : "无",
-                        "userContent", cardRound ? "无" : PromptSanitizer.sanitize(currentInput)));
-            }
+            default -> promptTemplates.user(scene).render(Map.of(
+                    "longTermMemory", promptAssembler.wrap("memory", docs.deep()),
+                    "conversationSummary", promptAssembler.wrap("summary", docs.note()),
+                    "historyMessages", sanitizedHistory(conversationId),
+                    "cardData", cardRound ? promptAssembler.wrap("card", cardData) : "无",
+                    "userContent", cardRound ? "无" : PromptSanitizer.sanitize(currentInput)));
         };
         messages.add(new UserMessage(userPrompt));
         return messages;
@@ -449,13 +467,14 @@ public class ChatService {
                              String maskedContext, long start, TokenUsage tokens, SseEmitter emitter,
                              AtomicBoolean clientGone, StreamScrubber scrubber,
                              ThinkTagStripper stripper, boolean stripThinking, String clientRequestId,
-                             boolean memoryAllowed) {
+                             boolean memoryAllowed, String turnId) {
         // 落库口径 = 滑窗累积的已下发布安全文本（flush 尾部并入累积）；先 flush 再取，库与前端同源
         flushQuietly(emitter, scrubber, stripper, stripThinking);
         Long usageLogId = recordUsage(userId, modelId, conversationId,
                 System.currentTimeMillis() - start, AgentConstants.CALL_STATUS_SUCCESS, null, tokens);
         Long messageId = chatRoundPersistService.saveRoundWithTasks(conversationId, userId, cardId,
-                context, maskedContext, scrubber.emittedText(), modelId, usageLogId, memoryAllowed, false);
+                context, maskedContext, withConfirmIssuedNote(conversationId, turnId, scrubber.emittedText()),
+                modelId, usageLogId, memoryAllowed, false);
         // 成功轮清连续失败计数并滑动续期工作记忆
         WorkState workState = workMemoryStore.getState(conversationId);
         workState.setFailCount(0);
@@ -485,6 +504,21 @@ public class ChatService {
         vo.setSummary(pending.getSummary());
         vo.setExpiresAt(pending.getExpiresAt());
         sendQuietly(emitter, SseEmitter.event().name("confirmation").data(vo, MediaType.APPLICATION_JSON));
+    }
+
+    /** 真的生成了确认卡片的那一轮，落库回复末尾追加的说明 */
+    private static final String CONFIRM_ISSUED_NOTE = "确认卡片已生成，等您在卡片上选择「确认」或「取消」。";
+
+    /**
+     * 出了确认卡片的那一轮，落库回复末尾补一句说明：之后的模型与记忆 AI 据此分得清真卡片和模型
+     * 自己手写的确认信息（卡片本身不落 a_message）。只进落库文本，不进当轮流式输出。
+     */
+    private String withConfirmIssuedNote(Long conversationId, String turnId, String reply) {
+        WorkMemory.PendingConfirm pending = workMemoryStore.getMemory(conversationId).getPendingConfirm();
+        if (pending == null || turnId == null || !turnId.equals(pending.getTurnToken())) {
+            return reply;
+        }
+        return reply + "\n\n" + CONFIRM_ISSUED_NOTE;
     }
 
     /**

@@ -56,7 +56,7 @@ public class TicketQueryTools {
         }
         String msg = hits.size() == 1
                 ? "唯一匹配车站，查询车票时请使用该 stationCode"
-                : "找到多个候选车站，请让用户选择其一，查询时使用对应 stationCode，不得擅自替用户选择";
+                : "找到多个候选车站，查询时使用对应的 stationCode；能根据用户说的车次或方向判断出是哪个站时直接采用，判断不了再请用户选择";
         return ToolResult.ok(hits, msg).render();
     }
 

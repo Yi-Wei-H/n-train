@@ -62,6 +62,7 @@ public class WorkMemory {
         private Integer count;
     }
 
+    /** 待确认单镜像（权威在 a_ai_operation）；turnToken / legKey 只服务端自用，不随 confirmation 事件下发 */
     @Data
     public static class PendingConfirm {
         private Long operationId;
@@ -70,5 +71,9 @@ public class WorkMemory {
         private Integer summaryVersion;
         private String summary;
         private String expiresAt;
+        /** 生成这张待确认单的那一轮的请求标识：同一轮里再为另一段预检时据此拒绝 */
+        private String turnToken;
+        /** 这是哪一段行程（车次 + 乘车日期 + 区间），同一张票重新预检时相同 */
+        private String legKey;
     }
 }

@@ -1,6 +1,7 @@
 package com.weiyi.agent.server.ai.tool;
 
 import com.weiyi.agent.server.constant.AgentConstants;
+import com.weiyi.agent.server.constant.ToolConstants;
 import com.weiyi.agent.server.entity.AOperation;
 import com.weiyi.agent.server.req.AMessageReq;
 import com.weiyi.agent.server.service.conversation.AMessageService;
@@ -64,7 +65,8 @@ public class ExecuteService {
         if (!confirm) {
             operationService.cancel(operation.getId(), "USER_CANCELLED");
             clearPendingMirror(conversationId);
-            result = ToolResult.ok(null, "已取消预订单。");
+            // 回填的文案带上是哪一段：之后模型与记忆 AI 据此分得清用户取消的是去程还是返程
+            result = ToolResult.ok(null, "已取消确认信息：" + confirmTarget(operation) + "。");
         } else if (operation.getType() == AgentConstants.OPERATION_TYPE_BUY) {
             result = executeBuy(operation.getId());
         } else if (operation.getType() == AgentConstants.OPERATION_TYPE_REFUND) {
@@ -248,6 +250,17 @@ public class ExecuteService {
         memoryStore.updateAgentSub(conversationId, null);
     }
 
+    /** 取消文案里的确认对象：购票写车次、日期、区间；退票写脱敏订单号 */
+    private static String confirmTarget(AOperation operation) {
+        if (operation.getType() == AgentConstants.OPERATION_TYPE_BUY) {
+            BuySnapshot snapshot = JacksonUtil.fromJson(operation.getSummarySnapshot(), BuySnapshot.class);
+            return snapshot.getTrainCode() + " " + snapshot.getRideDate() + " "
+                    + snapshot.getFromName() + " → " + snapshot.getToName();
+        }
+        RefundSnapshot snapshot = JacksonUtil.fromJson(operation.getSummarySnapshot(), RefundSnapshot.class);
+        return "退票（订单 " + ToolConstants.maskOrderNo(snapshot.getOrderNo()) + "）";
+    }
+
     /** 复检阶段上游业务拒绝：不改写确认状态（仍 PENDING 可重新预检覆盖），原文案透出 */
     private ToolResult bizFail(Long operationId, BusinessException e, String action) {
         String msg = e.getMessage() != null ? e.getMessage() : (action + "校验未通过");
@@ -260,6 +273,9 @@ public class ExecuteService {
         private String trainCode;
         private String fromStation;
         private String toStation;
+        /** 站名展示用（预检快照里带，执行复检不比对） */
+        private String fromName;
+        private String toName;
         private String rideDate;
         private Integer seatType;
         private List<Long> passengerIds;

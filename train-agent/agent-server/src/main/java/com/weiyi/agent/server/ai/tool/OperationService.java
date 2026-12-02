@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -130,5 +131,17 @@ public class OperationService {
             return null;
         }
         return operation;
+    }
+
+    /**
+     * 会话内最近的确认单（新→旧，至多 limit 条）：确认链路结果回查用。
+     * 只按身份取、不过滤状态——取消、失效的也要能看到，贴 idx_ai_operation_conv。
+     */
+    public List<AOperation> listRecent(Long userId, Long conversationId, int limit) {
+        return operationMapper.selectList(Wrappers.<AOperation>lambdaQuery()
+                .eq(AOperation::getUserId, userId)
+                .eq(AOperation::getConversationId, conversationId)
+                .orderByDesc(AOperation::getId)
+                .last("LIMIT " + limit));
     }
 }

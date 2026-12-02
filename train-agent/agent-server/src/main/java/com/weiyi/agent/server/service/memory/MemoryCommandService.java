@@ -14,6 +14,9 @@ import java.util.regex.Pattern;
 /**
  * 对话内显式记忆指令（"记住 / 忘掉 / 你记得我什么 / 清空"）：识别后同步执行并返回固定回复文案，
  * 替代当轮模型回复——模型不能自行宣布"已记住"。识别未命中返回 empty，走正常模型链路。
+ * 例外是"你记得我什么"：记忆开启时不再原文直出，交由 chat 分支依据两份文档作答（见 isMemoryQuery）；
+ * 只有记忆关闭时才用固定文案说明。原文直出和窗口内对话的口径打架——对话里刚说的偏好要满 20 轮才落盘，
+ * 直出只能是"没有"，而模型在同一窗口里一直在说"记下了"。
  * 清空属高影响操作，对话内只引导到记忆管理页（需要二次确认，不在聊天流里做两段式状态）。
  */
 @Slf4j
@@ -25,8 +28,9 @@ public class MemoryCommandService {
     private static final Pattern RECORD =
             Pattern.compile("^(?:请|帮我|麻烦)?记住[：:，,]?|以后(?:都|记得|总是)(.*)$");
 
-    /** 记忆查询 */
-    private static final Pattern QUERY = Pattern.compile("你(现在)?记得我(些)?什么|你了解我(的偏好|什么)|我保存(过|了)什么记忆");
+    /** 记忆查询：容许「你现在还」「还」这类口语插入 */
+    private static final Pattern QUERY = Pattern.compile(
+            "你(现在)?(还)?记得我(些)?什么|你了解我(的偏好|什么)|我保存(过|了)什么记忆");
 
     /** 清空全部 */
     private static final Pattern CLEAR = Pattern.compile("清空(所有|全部)?记忆");
@@ -62,7 +66,10 @@ public class MemoryCommandService {
                     + "清空后长期记忆不再保留，当前对话不受影响。", false));
         }
         if (QUERY.matcher(text).find()) {
-            return Optional.of(new Reply(listMemories(userId), false));
+            return memoryService.enabled(userId)
+                    ? Optional.empty()
+                    : Optional.of(new Reply("长期记忆当前是关闭的，没有在使用任何记忆。"
+                            + "想使用的话，可以在「设置 → 记忆」里开启。", false));
         }
         String recordContent = parseRecord(text);
         if (recordContent != null) {
@@ -126,6 +133,14 @@ public class MemoryCommandService {
         return pattern;
     }
 
+    /**
+     * 是否在问自己的记忆（"你记得我什么 / 你了解我什么"）。这类提问由 chat 分支作答——深记忆与记忆笔记
+     * 只有 chat 模板装配，所以编排方命中后让该轮固定走 chat，任何任务状态下都不例外，下一轮回到原任务。
+     */
+    public boolean isMemoryQuery(String content) {
+        return content != null && QUERY.matcher(content.strip()).find();
+    }
+
     private String record(Long userId, String content) {
         if (!memoryService.enabled(userId)) {
             return "长期记忆总开关当前是关闭的，请先在「设置 → 记忆」页面开启后再让我记住信息。";
@@ -156,14 +171,5 @@ public class MemoryCommandService {
         }
         return new Reply("长期记忆总开关当前是关闭的，没有在使用任何记忆，这条要求未记录；"
                 + "如需删除某条已保留的内容，重新开启后可以对我说“忘掉……”，或在「设置 → 记忆」页面清空。", false);
-    }
-
-    private String listMemories(Long userId) {
-        MemoryDocumentService.Documents docs = documentService.documentsOf(userId);
-        if ("无".equals(docs.deep()) && "无".equals(docs.note())) {
-            return "目前还没有整理出长期记忆。可以对我说“记住……”立即记下一条；聊得多了，重要的偏好和安排我会自动整理进记忆，之后可以在「设置 → 记忆」里查看。";
-        }
-        String state = memoryService.enabled(userId) ? "" : "（长期记忆总开关当前是关闭的，以下内容暂未使用）";
-        return "当前记住的内容" + state + "：\n\n【深记忆】\n" + docs.deep() + "\n\n【记忆笔记】\n" + docs.note();
     }
 }

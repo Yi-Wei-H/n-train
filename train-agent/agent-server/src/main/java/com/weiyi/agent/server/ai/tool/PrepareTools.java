@@ -31,6 +31,8 @@ import java.util.Map;
  * 写操作预检工具（BUY_AGENT / REFUND_AGENT 分支白名单）：
  * 实时复检后生成服务端确认摘要并落 PENDING 操作，只做预检不执行任何写动作；
  * 摘要与金额全部由服务端计算，模型输出不参与定价。
+ * 同一轮里只为一段行程预检：新预检会作废同会话同类型的旧 PENDING，模型连续预检往返两段时前一段会被静默作废，
+ * 所以本轮已有另一段的预检成功时直接拒绝。
  */
 @Slf4j
 @Component
@@ -46,7 +48,8 @@ public class PrepareTools {
     private final AgentProperties agentProperties;
 
     @Tool(name = "prepareBuy",
-            description = "购票预检：校验所选车票、席别与乘车人，生成订单确认摘要等待用户确认；不会直接下单，必须等用户明确确认")
+            description = "购票预检：校验所选车票、席别与乘车人，生成订单确认摘要等待用户确认；不会直接下单，必须等用户明确确认。"
+                    + "同一时间只有一张待确认单，往返或多段行程逐段办理：上一段确认或取消后再办理下一段")
     public String prepareBuy(
             @ToolParam(description = "当前有效查询列表标识 listToken") String listToken,
             @ToolParam(description = "用户选中的车票引用 ticketRef") String ticketRef,
@@ -73,6 +76,13 @@ public class PrepareTools {
         if (ticket == null) {
             log.info("[tool] prepareBuy : 车票引用无效或已过期，请重新查询车票");
             return ToolResult.fail(ToolResult.CODE_REF_INVALID, "车票引用无效或已过期，请重新查询车票").render();
+        }
+        String legKey = legKey(ticket);
+        // 同一轮只许预检一段：本轮已有另一段的预检成功时直接拒绝，不复检、不写入
+        if (blockedBySameTurnPrepare(ctx, legKey)) {
+            log.info("[tool] prepareBuy : 本轮已为另一段行程生成过确认单，拒绝再次预检");
+            return ToolResult.fail(ToolResult.CODE_STATE_INVALID,
+                    "本轮已经为另一段行程生成过确认单。一次只能有一张待确认单，请等用户在卡片上确认或取消后，再办理下一段").render();
         }
         List<Long> passengerIds = new ArrayList<>();
         for (String ref : passengerRefs) {
@@ -149,10 +159,14 @@ public class PrepareTools {
         snapshot.put("passengerIds", passengerIds);
         snapshot.put("passengerCount", count);
         snapshot.put("expectedAmount", amount);
+        // 时刻只作展示：确认记录查询靠它回答「我的车几点开」，不参与执行复检
+        WorkMemory.TicketItemSnapshot listed = listedTicket(ctx, ticketRef);
+        snapshot.put("departureTime", listed == null ? null : listed.getDepartureTime());
+        snapshot.put("arrivalTime", listed == null ? null : listed.getArrivalTime());
 
         AOperation operation = operationService.createPending(ctx.userId(), ctx.conversationId(),
                 AgentConstants.OPERATION_TYPE_BUY, summary, JacksonUtil.toJson(snapshot));
-        mirror(operation, summary);
+        mirror(operation, summary, ctx.requestId(), legKey);
 
         // 模型可见数据不携带 confirmId/operationId/expiresAt：确认动作走卡片按钮 → /ai/order，
         Map<String, Object> data = new LinkedHashMap<>();
@@ -237,7 +251,7 @@ public class PrepareTools {
 
         AOperation operation = operationService.createPending(ctx.userId(), ctx.conversationId(),
                 AgentConstants.OPERATION_TYPE_REFUND, summary, JacksonUtil.toJson(snapshot));
-        mirror(operation, summary);
+        mirror(operation, summary, ctx.requestId(), "REFUND:" + orderId);
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("summaryVersion", operation.getSummaryVersion());
@@ -245,8 +259,11 @@ public class PrepareTools {
         return ToolResult.ok(data, summary).render();
     }
 
-    /** 待确认单镜像写工作记忆（权威在 a_ai_operation），分支转 WAIT_CONFIRM */
-    private void mirror(AOperation operation, String summary) {
+    /**
+     * 待确认单镜像写工作记忆（权威在 a_ai_operation），分支转 WAIT_CONFIRM。
+     * turnToken 是本轮的请求标识、legKey 标识这是哪一段行程：同一轮里再为另一段预检时据此拒绝（见 prepareBuy）。
+     */
+    private void mirror(AOperation operation, String summary, String turnToken, String legKey) {
         WorkMemory.PendingConfirm pending = new WorkMemory.PendingConfirm();
         pending.setOperationId(operation.getId());
         pending.setConfirmId(operation.getConfirmId());
@@ -254,7 +271,37 @@ public class PrepareTools {
         pending.setSummaryVersion(operation.getSummaryVersion());
         pending.setSummary(summary);
         pending.setExpiresAt(operation.getExpiresAt().toString());
+        pending.setTurnToken(turnToken);
+        pending.setLegKey(legKey);
         memoryStore.setPendingConfirm(operation.getConversationId(), pending);
         memoryStore.updateAgentSub(operation.getConversationId(), "WAIT_CONFIRM");
+    }
+
+    /** 同一轮只许预检一段：待确认单镜像就是本轮生成的，且不是同一段行程 */
+    private boolean blockedBySameTurnPrepare(ToolExecutionContext ctx, String legKey) {
+        if (ctx.requestId() == null) {
+            return false;
+        }
+        WorkMemory.PendingConfirm pending = memoryStore.getMemory(ctx.conversationId()).getPendingConfirm();
+        return pending != null
+                && ctx.requestId().equals(pending.getTurnToken())
+                && !legKey.equals(pending.getLegKey());
+    }
+
+    /** 行程标识：车次 + 乘车日期 + 区间，同一张票重新预检时相同 */
+    private static String legKey(Map<String, Object> ticket) {
+        return ticket.get("trainCode") + "|" + ticket.get("rideDate") + "|"
+                + ticket.get("fromStation") + "|" + ticket.get("toStation");
+    }
+
+    /** 最近一次车票列表里对应的那一条（取时刻用）；找不到不影响预检 */
+    private WorkMemory.TicketItemSnapshot listedTicket(ToolExecutionContext ctx, String ticketRef) {
+        WorkMemory.TicketListSnapshot list = memoryStore.getMemory(ctx.conversationId()).getLastTickets();
+        if (list == null || list.getItems() == null || ticketRef == null) {
+            return null;
+        }
+        return list.getItems().stream()
+                .filter(item -> ticketRef.equals(item.getTicketRef()))
+                .findFirst().orElse(null);
     }
 }
