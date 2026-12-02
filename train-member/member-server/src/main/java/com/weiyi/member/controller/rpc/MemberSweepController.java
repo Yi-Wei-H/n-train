@@ -1,4 +1,4 @@
-package com.weiyi.member.controller;
+package com.weiyi.member.controller.rpc;
 
 import com.weiyi.member.api.api.MemberSweepApi;
 import com.weiyi.member.api.dto.RefundCreditRetryCmd;

@@ -58,7 +58,7 @@ public class MemoryCommandService {
             return Optional.empty();
         }
         if (CLEAR.matcher(text).find()) {
-            return Optional.of(new Reply("清空记忆影响较大，为避免误操作请在「记忆管理」页面确认后清空。"
+            return Optional.of(new Reply("清空记忆影响较大，为避免误操作请在「设置 → 记忆」页面确认后清空。"
                     + "清空后长期记忆不再保留，当前对话不受影响。", false));
         }
         if (QUERY.matcher(text).find()) {
@@ -128,7 +128,7 @@ public class MemoryCommandService {
 
     private String record(Long userId, String content) {
         if (!memoryService.enabled(userId)) {
-            return "长期记忆总开关当前是关闭的，请先在「记忆管理」页面开启后再让我记住信息。";
+            return "长期记忆总开关当前是关闭的，请先在「设置 → 记忆」页面开启后再让我记住信息。";
         }
         if (validator.isTemporaryExpression(content)) {
             return "这看起来是本次的临时偏好，只对当前对话生效，未保存为长期记忆；想长期记住请说“以后都……”";
@@ -141,7 +141,7 @@ public class MemoryCommandService {
         }
         String line = "- " + content.strip() + " [已确认] [" + LocalDate.now() + "] 依据：用户明确要求";
         if (!documentService.appendNote(userId, line)) {
-            return "记忆笔记已经写满，这条内容没能保存。请先在「记忆管理」页面整理记忆笔记，再让我记住。";
+            return "记忆笔记已经写满，这条内容没能保存。可以对我说“忘掉……”去掉用不上的内容，或在「设置 → 记忆」页面清空记忆笔记后再试。";
         }
         return "已记住：" + content.strip();
     }
@@ -155,13 +155,13 @@ public class MemoryCommandService {
             return new Reply("收到，已记下你的要求：「" + text + "」，相关的记忆会按它调整。", true);
         }
         return new Reply("长期记忆总开关当前是关闭的，没有在使用任何记忆，这条要求未记录；"
-                + "如需删除某条已保留的内容，可以在「记忆管理」页面直接编辑。", false);
+                + "如需删除某条已保留的内容，重新开启后可以对我说“忘掉……”，或在「设置 → 记忆」页面清空。", false);
     }
 
     private String listMemories(Long userId) {
         MemoryDocumentService.Documents docs = documentService.documentsOf(userId);
         if ("无".equals(docs.deep()) && "无".equals(docs.note())) {
-            return "目前没有保存长期记忆。可以对我说“记住……”，或在「记忆管理」页面添加。";
+            return "目前还没有整理出长期记忆。可以对我说“记住……”立即记下一条；聊得多了，重要的偏好和安排我会自动整理进记忆，之后可以在「设置 → 记忆」里查看。";
         }
         String state = memoryService.enabled(userId) ? "" : "（长期记忆总开关当前是关闭的，以下内容暂未使用）";
         return "当前记住的内容" + state + "：\n\n【深记忆】\n" + docs.deep() + "\n\n【记忆笔记】\n" + docs.note();
