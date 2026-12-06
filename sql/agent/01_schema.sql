@@ -441,3 +441,113 @@ COMMENT ON COLUMN a_memory_task_outbox.task_type IS '任务类型：MEMORY_NOTE_
 COMMENT ON COLUMN a_memory_task_outbox.memory_epoch IS '入队时记忆纪元，消费与写入前比对，不一致则放弃';
 COMMENT ON COLUMN a_memory_task_outbox.payload IS '最小任务数据JSON（消息id），消费端按 userId 回查已落库内容';
 COMMENT ON COLUMN a_memory_task_outbox.status IS '状态：0待投递 1已投递 2已消费 3失败';
+
+-- 对话节点树：根为路由，其余为业务节点
+CREATE TABLE a_node
+(
+    id            BIGINT       NOT NULL,
+    parent_id     BIGINT       NOT NULL DEFAULT 0,
+    ancestors     VARCHAR(255) NOT NULL DEFAULT '0',
+    node_key      VARCHAR(32)  NOT NULL,
+    node_name     VARCHAR(64)  NOT NULL,
+    node_type     SMALLINT     NOT NULL,
+    prompt_key    VARCHAR(64) NULL,
+    route_hint    VARCHAR(255) NULL,
+    trigger_words VARCHAR(255) NULL,
+    confirm_type  SMALLINT     NOT NULL DEFAULT 0,
+    inject_memory SMALLINT     NOT NULL DEFAULT 0,
+    history_count INT NULL,
+    fsm_state     VARCHAR(32) NULL,
+    sort_no       INT          NOT NULL DEFAULT 0,
+    status        SMALLINT     NOT NULL DEFAULT 1,
+    remark        VARCHAR(255) NULL,
+    deleted       SMALLINT     NOT NULL DEFAULT 0,
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    PRIMARY KEY (id)
+);
+COMMENT ON TABLE a_node IS '对话节点树';
+COMMENT ON COLUMN a_node.node_key IS '节点标识';
+COMMENT ON COLUMN a_node.node_type IS '1 路由 2 业务';
+COMMENT ON COLUMN a_node.prompt_key IS '本节点提示词';
+COMMENT ON COLUMN a_node.route_hint IS '路由说明';
+COMMENT ON COLUMN a_node.trigger_words IS '强制切换词';
+COMMENT ON COLUMN a_node.confirm_type IS '确认协议：0 无 1 购票 2 退票';
+COMMENT ON COLUMN a_node.inject_memory IS '是否注入长期记忆：1 是';
+COMMENT ON COLUMN a_node.history_count IS '历史消息条数';
+COMMENT ON COLUMN a_node.fsm_state IS '过渡字段：本步映射到现有 FSM 状态，04 退役';
+COMMENT ON COLUMN a_node.status IS '1 启用 2 停用';
+
+-- 节点工具挂载
+CREATE TABLE a_node_tool
+(
+    id         BIGINT      NOT NULL,
+    node_id    BIGINT      NOT NULL,
+    tool_name  VARCHAR(64) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (id)
+);
+CREATE UNIQUE INDEX uk_node_tool ON a_node_tool (node_id, tool_name);
+
+-- 工具注册表：启动时与代码对账，行由对账增补，后台只改说明与启停
+CREATE TABLE a_tool
+(
+    id           BIGINT      NOT NULL,
+    tool_name    VARCHAR(64) NOT NULL,
+    tool_group   VARCHAR(64) NOT NULL,
+    display_name VARCHAR(64) NOT NULL,
+    description  VARCHAR(512) NULL,
+    risk_level   SMALLINT    NOT NULL DEFAULT 1,
+    confirm_type SMALLINT    NOT NULL DEFAULT 0,
+    mountable    SMALLINT    NOT NULL DEFAULT 1,
+    missing      SMALLINT    NOT NULL DEFAULT 0,
+    sort_no      INT         NOT NULL DEFAULT 0,
+    status       SMALLINT    NOT NULL DEFAULT 1,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (id)
+);
+CREATE UNIQUE INDEX uk_tool_name ON a_tool (tool_name);
+COMMENT
+ON COLUMN a_tool.risk_level IS '1 只读 2 写';
+COMMENT
+ON COLUMN a_tool.confirm_type IS '写类工具要求的确认协议：0 无 1 购票 2 退票';
+COMMENT
+ON COLUMN a_tool.mountable IS '1 可挂到对话节点 2 不可（记忆 AI 专用）';
+COMMENT
+ON COLUMN a_tool.missing IS '1 代码中已不存在该工具';
+COMMENT
+ON COLUMN a_tool.status IS '1 启用 2 停用';
+
+-- 提示词：一个场景一行，库内版本是内置版本的覆盖；初始为空=全部走内置
+CREATE TABLE a_prompt
+(
+    id            BIGINT      NOT NULL,
+    prompt_key    VARCHAR(64) NOT NULL,
+    scene_name    VARCHAR(64) NOT NULL,
+    system_prompt TEXT        NOT NULL,
+    user_prompt   TEXT        NOT NULL,
+    version       INT         NOT NULL DEFAULT 1,
+    status        SMALLINT    NOT NULL DEFAULT 1,
+    remark        VARCHAR(255) NULL,
+    deleted       SMALLINT    NOT NULL DEFAULT 0,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (id)
+);
+CREATE UNIQUE INDEX uk_prompt_key ON a_prompt (prompt_key);
+COMMENT
+ON COLUMN a_prompt.status IS '1 库内版生效 2 停用（回落代码内置）';
+
+-- 提示词历史版本：只增不改
+CREATE TABLE a_prompt_version
+(
+    id            BIGINT      NOT NULL,
+    prompt_key    VARCHAR(64) NOT NULL,
+    version       INT         NOT NULL,
+    system_prompt TEXT        NOT NULL,
+    user_prompt   TEXT        NOT NULL,
+    operator_id   BIGINT NULL,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (id)
+);
