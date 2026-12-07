@@ -442,7 +442,12 @@ COMMENT ON COLUMN a_memory_task_outbox.memory_epoch IS '入队时记忆纪元，
 COMMENT ON COLUMN a_memory_task_outbox.payload IS '最小任务数据JSON（消息id），消费端按 userId 回查已落库内容';
 COMMENT ON COLUMN a_memory_task_outbox.status IS '状态：0待投递 1已投递 2已消费 3失败';
 
--- 对话节点树：根为路由，其余为业务节点
+-- ---------------------------------------------------------------------
+-- 对话节点树：根为路由节点，其余为业务节点，parent_id=0 即根
+-- description 非空时会原样进入上级路由提示词，业务节点必填
+-- 节点实际的确认协议由所挂写类工具的 a_tool.confirm_type 推导，本表不存
+-- root / chat 不可删、不可停用、不可改标识，由代码常量 PROTECTED_NODE_KEYS 拦截，本表不存标记
+-- ---------------------------------------------------------------------
 CREATE TABLE a_node
 (
     id            BIGINT       NOT NULL,
@@ -451,34 +456,41 @@ CREATE TABLE a_node
     node_key      VARCHAR(32)  NOT NULL,
     node_name     VARCHAR(64)  NOT NULL,
     node_type     SMALLINT     NOT NULL,
-    prompt_key    VARCHAR(64) NULL,
-    route_hint    VARCHAR(255) NULL,
+    prompt_key    VARCHAR(64)  NULL,
+    description   VARCHAR(255) NULL,
     trigger_words VARCHAR(255) NULL,
-    confirm_type  SMALLINT     NOT NULL DEFAULT 0,
     inject_memory SMALLINT     NOT NULL DEFAULT 0,
-    history_count INT NULL,
-    fsm_state     VARCHAR(32) NULL,
+    fsm_state     VARCHAR(32)  NULL,
     sort_no       INT          NOT NULL DEFAULT 0,
     status        SMALLINT     NOT NULL DEFAULT 1,
-    remark        VARCHAR(255) NULL,
     deleted       SMALLINT     NOT NULL DEFAULT 0,
     created_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
     updated_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
     PRIMARY KEY (id)
 );
-COMMENT ON TABLE a_node IS '对话节点树';
-COMMENT ON COLUMN a_node.node_key IS '节点标识';
-COMMENT ON COLUMN a_node.node_type IS '1 路由 2 业务';
-COMMENT ON COLUMN a_node.prompt_key IS '本节点提示词';
-COMMENT ON COLUMN a_node.route_hint IS '路由说明';
-COMMENT ON COLUMN a_node.trigger_words IS '强制切换词';
-COMMENT ON COLUMN a_node.confirm_type IS '确认协议：0 无 1 购票 2 退票';
-COMMENT ON COLUMN a_node.inject_memory IS '是否注入长期记忆：1 是';
-COMMENT ON COLUMN a_node.history_count IS '历史消息条数';
-COMMENT ON COLUMN a_node.fsm_state IS '过渡字段：本步映射到现有 FSM 状态，04 退役';
-COMMENT ON COLUMN a_node.status IS '1 启用 2 停用';
 
--- 节点工具挂载
+COMMENT ON TABLE a_node IS '对话节点树';
+COMMENT ON COLUMN a_node.id IS '主键';
+COMMENT ON COLUMN a_node.parent_id IS '上级节点 ID（0 为根）';
+COMMENT ON COLUMN a_node.ancestors IS '祖先节点 ID 链（逗号分隔）';
+COMMENT ON COLUMN a_node.node_key IS '节点标识（全局唯一）';
+COMMENT ON COLUMN a_node.node_name IS '节点名称';
+COMMENT ON COLUMN a_node.node_type IS '节点类型（1 路由 / 2 业务）';
+COMMENT ON COLUMN a_node.prompt_key IS '提示词标识（a_prompt.prompt_key）';
+COMMENT ON COLUMN a_node.description IS '节点说明';
+COMMENT ON COLUMN a_node.trigger_words IS '强制切换词（逗号分隔）';
+COMMENT ON COLUMN a_node.inject_memory IS '是否注入长期记忆（1 是 / 0 否）';
+COMMENT ON COLUMN a_node.fsm_state IS 'FSM 状态（CHAT 普通交流 / QUERY_FILLING 查票填单 / BUY_AGENT 购票 / REFUND_AGENT 退票）';
+COMMENT ON COLUMN a_node.sort_no IS '排序号';
+COMMENT ON COLUMN a_node.status IS '状态（1 启用 / 2 停用）';
+COMMENT ON COLUMN a_node.deleted IS '是否逻辑删除（1 是 / 0 否）';
+COMMENT ON COLUMN a_node.created_at IS '创建时间';
+COMMENT ON COLUMN a_node.updated_at IS '更新时间';
+
+-- ---------------------------------------------------------------------
+-- 节点工具挂载：一行表示一个节点允许调用一个工具
+-- 是否真正生效还要看 a_tool.status 与 a_tool.missing，本表只存允许关系
+-- ---------------------------------------------------------------------
 CREATE TABLE a_node_tool
 (
     id         BIGINT      NOT NULL,
@@ -489,57 +501,86 @@ CREATE TABLE a_node_tool
 );
 CREATE UNIQUE INDEX uk_node_tool ON a_node_tool (node_id, tool_name);
 
--- 工具注册表：启动时与代码对账，行由对账增补，后台只改说明与启停
+COMMENT ON TABLE a_node_tool IS '节点工具挂载关系';
+COMMENT ON COLUMN a_node_tool.id IS '主键';
+COMMENT ON COLUMN a_node_tool.node_id IS '节点 ID（a_node.id）';
+COMMENT ON COLUMN a_node_tool.tool_name IS '工具名（a_tool.tool_name）';
+COMMENT ON COLUMN a_node_tool.created_at IS '创建时间';
+
+-- ---------------------------------------------------------------------
+-- 工具注册表：启动时与代码对账，缺行补、多余行标 missing
+-- 后台可改的只有 description 与 status，其余列以代码注解为准
+-- 能否挂到对话节点由代码常量 MOUNTABLE_GROUPS 决定，本表不存
+-- ---------------------------------------------------------------------
 CREATE TABLE a_tool
 (
-    id           BIGINT      NOT NULL,
-    tool_name    VARCHAR(64) NOT NULL,
-    tool_group   VARCHAR(64) NOT NULL,
-    display_name VARCHAR(64) NOT NULL,
+    id           BIGINT       NOT NULL,
+    tool_name    VARCHAR(64)  NOT NULL,
+    tool_group   VARCHAR(64)  NOT NULL,
+    display_name VARCHAR(64)  NOT NULL,
     description  VARCHAR(512) NULL,
-    risk_level   SMALLINT    NOT NULL DEFAULT 1,
-    confirm_type SMALLINT    NOT NULL DEFAULT 0,
-    mountable    SMALLINT    NOT NULL DEFAULT 1,
-    missing      SMALLINT    NOT NULL DEFAULT 0,
-    sort_no      INT         NOT NULL DEFAULT 0,
-    status       SMALLINT    NOT NULL DEFAULT 1,
-    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    risk_level   SMALLINT     NOT NULL DEFAULT 1,
+    confirm_type SMALLINT     NOT NULL DEFAULT 0,
+    missing      SMALLINT     NOT NULL DEFAULT 0,
+    sort_no      INT          NOT NULL DEFAULT 0,
+    status       SMALLINT     NOT NULL DEFAULT 1,
+    created_at   TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    updated_at   TIMESTAMPTZ  NOT NULL DEFAULT now(),
     PRIMARY KEY (id)
 );
 CREATE UNIQUE INDEX uk_tool_name ON a_tool (tool_name);
-COMMENT
-ON COLUMN a_tool.risk_level IS '1 只读 2 写';
-COMMENT
-ON COLUMN a_tool.confirm_type IS '写类工具要求的确认协议：0 无 1 购票 2 退票';
-COMMENT
-ON COLUMN a_tool.mountable IS '1 可挂到对话节点 2 不可（记忆 AI 专用）';
-COMMENT
-ON COLUMN a_tool.missing IS '1 代码中已不存在该工具';
-COMMENT
-ON COLUMN a_tool.status IS '1 启用 2 停用';
 
--- 提示词：一个场景一行，库内版本是内置版本的覆盖；初始为空=全部走内置
+COMMENT ON TABLE a_tool IS '工具注册表';
+COMMENT ON COLUMN a_tool.id IS '主键';
+COMMENT ON COLUMN a_tool.tool_name IS '工具名（对应代码 @Tool 方法名）';
+COMMENT ON COLUMN a_tool.tool_group IS '工具组编码（ToolGroup 枚举）';
+COMMENT ON COLUMN a_tool.display_name IS '显示名称';
+COMMENT ON COLUMN a_tool.description IS '后台说明';
+COMMENT ON COLUMN a_tool.risk_level IS '读写级别（1 只读 / 2 写）';
+COMMENT ON COLUMN a_tool.confirm_type IS '确认协议（0 无 / 1 购票 / 2 退票）';
+COMMENT ON COLUMN a_tool.missing IS '代码中是否已无此工具（1 是 / 0 否）';
+COMMENT ON COLUMN a_tool.sort_no IS '排序号';
+COMMENT ON COLUMN a_tool.status IS '状态（1 启用 / 2 停用）';
+COMMENT ON COLUMN a_tool.created_at IS '创建时间';
+COMMENT ON COLUMN a_tool.updated_at IS '更新时间';
+
+-- ---------------------------------------------------------------------
+-- 提示词：一个场景一行，库内版本覆盖代码内置版本；表为空时全部走内置
+-- 保存时按提示词契约校验占位符，渲染失败回落到代码内置版本
+-- ---------------------------------------------------------------------
 CREATE TABLE a_prompt
 (
-    id            BIGINT      NOT NULL,
-    prompt_key    VARCHAR(64) NOT NULL,
-    scene_name    VARCHAR(64) NOT NULL,
-    system_prompt TEXT        NOT NULL,
-    user_prompt   TEXT        NOT NULL,
-    version       INT         NOT NULL DEFAULT 1,
-    status        SMALLINT    NOT NULL DEFAULT 1,
+    id            BIGINT       NOT NULL,
+    prompt_key    VARCHAR(64)  NOT NULL,
+    scene_name    VARCHAR(64)  NOT NULL,
+    system_prompt TEXT         NOT NULL,
+    user_prompt   TEXT         NOT NULL,
+    version       INT          NOT NULL DEFAULT 1,
+    status        SMALLINT     NOT NULL DEFAULT 1,
     remark        VARCHAR(255) NULL,
-    deleted       SMALLINT    NOT NULL DEFAULT 0,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    deleted       SMALLINT     NOT NULL DEFAULT 0,
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
     PRIMARY KEY (id)
 );
 CREATE UNIQUE INDEX uk_prompt_key ON a_prompt (prompt_key);
-COMMENT
-ON COLUMN a_prompt.status IS '1 库内版生效 2 停用（回落代码内置）';
 
--- 提示词历史版本：只增不改
+COMMENT ON TABLE a_prompt IS '提示词';
+COMMENT ON COLUMN a_prompt.id IS '主键';
+COMMENT ON COLUMN a_prompt.prompt_key IS '提示词标识（全局唯一）';
+COMMENT ON COLUMN a_prompt.scene_name IS '场景名称';
+COMMENT ON COLUMN a_prompt.system_prompt IS 'system 提示词正文';
+COMMENT ON COLUMN a_prompt.user_prompt IS 'user 提示词正文';
+COMMENT ON COLUMN a_prompt.version IS '版本号';
+COMMENT ON COLUMN a_prompt.status IS '状态（1 生效 / 2 停用）';
+COMMENT ON COLUMN a_prompt.remark IS '变更说明';
+COMMENT ON COLUMN a_prompt.deleted IS '是否逻辑删除（1 是 / 0 否）';
+COMMENT ON COLUMN a_prompt.created_at IS '创建时间';
+COMMENT ON COLUMN a_prompt.updated_at IS '更新时间';
+
+-- ---------------------------------------------------------------------
+-- 提示词历史版本：只增不改，回滚是用旧内容生成一个新版本
+-- ---------------------------------------------------------------------
 CREATE TABLE a_prompt_version
 (
     id            BIGINT      NOT NULL,
@@ -547,7 +588,16 @@ CREATE TABLE a_prompt_version
     version       INT         NOT NULL,
     system_prompt TEXT        NOT NULL,
     user_prompt   TEXT        NOT NULL,
-    operator_id   BIGINT NULL,
+    operator_id   BIGINT      NULL,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (id)
 );
+
+COMMENT ON TABLE a_prompt_version IS '提示词历史版本';
+COMMENT ON COLUMN a_prompt_version.id IS '主键';
+COMMENT ON COLUMN a_prompt_version.prompt_key IS '提示词标识';
+COMMENT ON COLUMN a_prompt_version.version IS '版本号';
+COMMENT ON COLUMN a_prompt_version.system_prompt IS 'system 提示词正文';
+COMMENT ON COLUMN a_prompt_version.user_prompt IS 'user 提示词正文';
+COMMENT ON COLUMN a_prompt_version.operator_id IS '操作人 ID';
+COMMENT ON COLUMN a_prompt_version.created_at IS '创建时间';

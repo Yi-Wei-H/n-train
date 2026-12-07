@@ -102,4 +102,12 @@ INSERT INTO sys_menu (id, parent_id, menu_name, menu_type, perms, order_num, sta
 (371, 370, '清空记忆',      'F', 'a:user-memory:clear',             1, 1),
 (372, 370, '切换记忆开关',  'F', 'a:user-memory:setting',           2, 1);
 
--- ---------- 车站（电报码为业务主标识） ----------
+-- AI 编排（节点树 / 工具库，单页两个页签）
+INSERT INTO sys_menu (id, parent_id, menu_name, menu_type, perms, path, component, icon, order_num, visible, status) VALUES
+(380, 300, 'AI 编排', 'C', 'a:node:list', 'orchestration', 'agent/orchestration', 'tree-table', 8, 1, 1);
+
+INSERT INTO sys_menu (id, parent_id, menu_name, menu_type, perms, order_num, status) VALUES
+(381, 380, '保存节点',   'F', 'a:node:save',   1, 1),
+(382, 380, '删除节点',   'F', 'a:node:delete', 2, 1),
+(383, 380, '保存工具',   'F', 'a:tool:save',   3, 1),
+(384, 380, '保存提示词', 'F', 'a:prompt:save', 4, 1);
