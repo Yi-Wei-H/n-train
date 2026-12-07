@@ -445,7 +445,7 @@ COMMENT ON COLUMN a_memory_task_outbox.status IS '状态：0待投递 1已投递
 -- ---------------------------------------------------------------------
 -- 对话节点树：根为路由节点，其余为业务节点，parent_id=0 即根
 -- description 非空时会原样进入上级路由提示词，业务节点必填
--- 节点实际的确认协议由所挂写类工具的 a_tool.confirm_type 推导，本表不存
+-- 确认协议不入库：由确认流程与 a_ai_operation.type 承担，节点与工具都不存
 -- root / chat 不可删、不可停用、不可改标识，由代码常量 PROTECTED_NODE_KEYS 拦截，本表不存标记
 -- ---------------------------------------------------------------------
 CREATE TABLE a_node
@@ -520,7 +520,6 @@ CREATE TABLE a_tool
     display_name VARCHAR(64)  NOT NULL,
     description  VARCHAR(512) NULL,
     risk_level   SMALLINT     NOT NULL DEFAULT 1,
-    confirm_type SMALLINT     NOT NULL DEFAULT 0,
     missing      SMALLINT     NOT NULL DEFAULT 0,
     sort_no      INT          NOT NULL DEFAULT 0,
     status       SMALLINT     NOT NULL DEFAULT 1,
@@ -537,7 +536,6 @@ COMMENT ON COLUMN a_tool.tool_group IS '工具组编码（ToolGroup 枚举）';
 COMMENT ON COLUMN a_tool.display_name IS '显示名称';
 COMMENT ON COLUMN a_tool.description IS '后台说明';
 COMMENT ON COLUMN a_tool.risk_level IS '读写级别（1 只读 / 2 写）';
-COMMENT ON COLUMN a_tool.confirm_type IS '确认协议（0 无 / 1 购票 / 2 退票）';
 COMMENT ON COLUMN a_tool.missing IS '代码中是否已无此工具（1 是 / 0 否）';
 COMMENT ON COLUMN a_tool.sort_no IS '排序号';
 COMMENT ON COLUMN a_tool.status IS '状态（1 启用 / 2 停用）';

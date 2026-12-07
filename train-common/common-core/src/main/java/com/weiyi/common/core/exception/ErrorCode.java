@@ -77,7 +77,17 @@ public enum ErrorCode {
     AI_CONTENT_REJECTED(47003, "该内容暂无法处理，请调整后重试"),
     AI_INPUT_INVALID(47004, "输入内容不合法"),
     AI_REPLY_IN_PROGRESS(47005, "上一条回复进行中，请稍候或刷新查看"),
-    AI_REQUEST_FINISHED(47006, "该请求已处理结束，请刷新查看或重新发送");
+    AI_REQUEST_FINISHED(47006, "该请求已处理结束，请刷新查看或重新发送"),
+
+    // ---------- agent：AI 编排（节点树 / 工具 / 提示词） ----------
+    NODE_NOT_EXISTS(48001, "节点不存在"),
+    NODE_KEY_EXISTS(48002, "节点标识已存在"),
+    NODE_PROTECTED(48003, "该节点为内置节点，不允许此操作"),
+    NODE_TREE_INVALID(48004, "节点层级不合法"),
+    NODE_HAS_CHILDREN(48005, "存在子节点，请先删除子节点"),
+    TOOL_NOT_EXISTS(48006, "工具不存在"),
+    TOOL_NOT_MOUNTABLE(48007, "该工具不可挂到对话节点"),
+    PROMPT_NOT_EXISTS(48009, "提示词不存在");
 
     private final int code;
     private final String message;

@@ -25,7 +25,7 @@ INSERT INTO a_quick_card (id, card_name, prompt_text, icon, sort_no) VALUES
 (4, '车次经停',     '请帮我介绍 G1 次列车的经停站信息',       'train',    4);
 
 -- 对话节点树：根为路由节点，其余为业务节点（parent_id=0 即根）
--- 确认协议不落库：购票节点挂 prepareBuy、退票节点挂 prepareRefund，由工具推导
+-- 确认协议不入库：购票/退票节点挂对应的预检工具，协议由 a_ai_operation.type 在确认流程里记
 INSERT INTO a_node (id, parent_id, ancestors, node_key, node_name, node_type, prompt_key, description, trigger_words, inject_memory, fsm_state, sort_no, status) VALUES
 (1, 0, '0',        'root',          '顶层路由', 1, 'intent-router', NULL,                                                   NULL,                  0, NULL,            0, 1),
 (2, 1, '0,1',      'chat',          '普通交流', 2, 'chat',          '日常交流、问候寒暄、与车票业务无关的常识问答',         NULL,                  1, 'CHAT',          1, 1),
@@ -48,19 +48,19 @@ INSERT INTO a_node_tool (id, node_id, tool_name) VALUES
 -- 工具注册表：启动对账按 @ToolMeta 覆盖风险级别/确认协议/工具组/显示名，这里是初始快照
 -- 工具组取值：ticket_query 票务查询 / passenger 乘车人 / order 订单 / operation 确认单 /
 --            ticket_buy 购票 / ticket_refund 退票 / memory 记忆（不可挂到对话节点）
-INSERT INTO a_tool (id, tool_name, tool_group, display_name, description, risk_level, confirm_type, sort_no) VALUES
-(1,  'queryStations',      'ticket_query',  '车站查询',     '按站名、拼音或车站代码模糊匹配，返回 stationCode', 1, 0, 1),
-(2,  'queryTickets',       'ticket_query',  '车次查询',     '按乘车日期与出发/到达站码查询可购车次、席别余票与票价', 1, 0, 2),
-(3,  'queryTicketDetail',  'ticket_query',  '车次余票复核', '按 ticketRef 查询单车次实时席别余票', 1, 0, 3),
-(4,  'listPassengers',     'passenger',     '乘车人列表',   '查询本人乘车人，返回 passengerRef', 1, 0, 4),
-(5,  'listMyOrders',       'order',         '我的订单',     '查询本人近期订单与可退明细，返回 orderRef 与 itemRef', 1, 0, 5),
-(6,  'listConfirmRecords', 'operation',     '确认单查询',   '查询本会话最近确认单及用户对每张的选择', 1, 0, 6),
-(7,  'prepareBuy',         'ticket_buy',    '购票预检',     '校验车票、席别与乘车人，生成购票确认摘要等待确认', 2, 1, 7),
-(8,  'prepareRefund',      'ticket_refund', '退票预检',     '校验订单归属与可退状态，生成退票确认摘要等待确认', 2, 2, 8),
-(9,  'readMemoryNote',     'memory',        '读记忆笔记',   '读取账户记忆笔记全文，供记忆 AI 使用', 1, 0, 9),
-(10, 'writeMemoryNote',    'memory',        '写记忆笔记',   '整篇覆写账户记忆笔记，供记忆 AI 使用', 2, 0, 10),
-(11, 'readDeepMemory',     'memory',        '读深记忆',     '读取账户深记忆全文，供记忆 AI 使用', 1, 0, 11),
-(12, 'writeDeepMemory',    'memory',        '写深记忆',     '整篇覆写账户深记忆，供记忆 AI 使用', 2, 0, 12);
+INSERT INTO a_tool (id, tool_name, tool_group, display_name, description, risk_level, sort_no) VALUES
+(1,  'queryStations',      'ticket_query',  '车站查询',     '按站名、拼音或车站代码模糊匹配，返回 stationCode', 1, 1),
+(2,  'queryTickets',       'ticket_query',  '车次查询',     '按乘车日期与出发/到达站码查询可购车次、席别余票与票价', 1, 2),
+(3,  'queryTicketDetail',  'ticket_query',  '车次余票复核', '按 ticketRef 查询单车次实时席别余票', 1, 3),
+(4,  'listPassengers',     'passenger',     '乘车人列表',   '查询本人乘车人，返回 passengerRef', 1, 4),
+(5,  'listMyOrders',       'order',         '我的订单',     '查询本人近期订单与可退明细，返回 orderRef 与 itemRef', 1, 5),
+(6,  'listConfirmRecords', 'operation',     '确认单查询',   '查询本会话最近确认单及用户对每张的选择', 1, 6),
+(7,  'prepareBuy',         'ticket_buy',    '购票预检',     '校验车票、席别与乘车人，生成购票确认摘要等待确认', 2, 7),
+(8,  'prepareRefund',      'ticket_refund', '退票预检',     '校验订单归属与可退状态，生成退票确认摘要等待确认', 2, 8),
+(9,  'readMemoryNote',     'memory',        '读记忆笔记',   '读取账户记忆笔记全文，供记忆 AI 使用', 1, 9),
+(10, 'writeMemoryNote',    'memory',        '写记忆笔记',   '整篇覆写账户记忆笔记，供记忆 AI 使用', 2, 10),
+(11, 'readDeepMemory',     'memory',        '读深记忆',     '读取账户深记忆全文，供记忆 AI 使用', 1, 11),
+(12, 'writeDeepMemory',    'memory',        '写深记忆',     '整篇覆写账户深记忆，供记忆 AI 使用', 2, 12);
 
 -- 提示词：12 个场景 x system/user，作为代码内置模板的库内初始快照
 -- 生效规则：库内版 status=1 且能渲染通过时用库内，否则回落代码内置
