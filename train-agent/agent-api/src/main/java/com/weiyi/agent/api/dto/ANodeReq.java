@@ -8,6 +8,7 @@ import java.util.List;
 
 /**
  * 节点保存请求：节点、工具勾选、提示词同一请求提交，服务端一个事务落库。
+ * 提示词按 node_id 维护，节点新增时必须同时给出提示词正文。
  */
 @Data
 public class ANodeReq {
@@ -26,12 +27,8 @@ public class ANodeReq {
     @Size(max = 64, message = "节点名称不能超过 64 字")
     private String nodeName;
 
-    /** 节点类型：1 路由 2 业务；新增空=2 */
+    /** 节点类型：1 路由 2 业务；新增空=2，根节点固定为路由 */
     private Integer nodeType;
-
-    /** 提示词标识；路由节点用 intent-router */
-    @Size(max = 64, message = "提示词标识不能超过 64 字")
-    private String promptKey;
 
     /** 节点说明：非空时进入上级路由提示词，业务节点必填 */
     @Size(max = 255, message = "节点说明不能超过 255 字")
@@ -51,12 +48,15 @@ public class ANodeReq {
     /** 排序号；空=0 */
     private Integer sortNo;
 
-    /** 状态：1 启用 2 停用；新增空=启用 */
+    /** 状态：1 启用 2 停用；新增空=启用。停用要求所有下级节点都已停用 */
     private Integer status;
 
     /** 本节点挂载的工具名（全量快照，传空=清空挂载） */
     private List<String> toolNames;
 
-    /** 同时保存本节点提示词；为空表示只改节点不动提示词 */
+    /** 本节点提示词；新增时必填，更新时为空表示不改提示词正文 */
     private ANodePromptReq prompt;
+
+    /** 操作人 ID：由管理端从登录上下文注入，前端不传 */
+    private Long operatorId;
 }

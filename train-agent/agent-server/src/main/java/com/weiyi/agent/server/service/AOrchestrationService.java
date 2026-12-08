@@ -6,6 +6,7 @@ import com.weiyi.agent.api.dto.ANodeReq;
 import com.weiyi.agent.api.dto.ANodeTreeDTO;
 import com.weiyi.agent.api.dto.APromptDTO;
 import com.weiyi.agent.api.dto.APromptReq;
+import com.weiyi.agent.api.dto.APromptVersionDTO;
 import com.weiyi.agent.api.dto.AToolDTO;
 import com.weiyi.agent.api.dto.AToolUpdateReq;
 import com.weiyi.agent.server.constant.AgentConstants;
@@ -40,8 +41,11 @@ import java.util.stream.Collectors;
  * AI 编排管理：节点树、工具注册表、提示词的增删改查与保存校验。
  *
  * <p>配置只落在库里，引擎按配置执行由后续步骤接入；本类不读缓存也不刷新运行时。
- * 四类约束在这里兜住：节点树结构（根唯一、防成环、受保护节点）、工具挂载（组白名单、写类协议一致）、
- * 提示词版本（保存即新版本，历史只增不改）。
+ * 提示词是节点的衍生表：按 node_id 一对一维护，与节点同一生命周期（节点删除时物理删除），
+ * 是否生效跟随节点状态。记忆与其他提示词不属于节点，由代码按 name 查询、SQL 手工新增。
+ *
+ * <p>节点侧没有受保护节点，结构靠四条校验兜住：根唯一、父节点不能是自身或后代、
+ * 停用节点前它的所有下级必须已停用、上级链有停用节点时本节点不能启用（新增直接落成停用）。
  */
 @Slf4j
 @Service
@@ -56,13 +60,15 @@ public class AOrchestrationService {
 
     // ==================== 节点树 ====================
 
-    /** 节点树：按 sort_no 排好序后按 parent_id 组装，挂载工具、确认协议、提示词来源一并带出 */
+    /** 节点树：按 sort_no 排好序后按 parent_id 组装，挂载工具与提示词版本一并带出 */
     public List<ANodeTreeDTO> tree() {
         List<ANode> nodes = nodeMapper.selectList(Wrappers.<ANode>lambdaQuery()
                 .orderByAsc(ANode::getSortNo)
                 .orderByAsc(ANode::getId));
-        Map<String, APrompt> promptMap = promptMapper.selectList(null).stream()
-                .collect(Collectors.toMap(APrompt::getPromptKey, prompt -> prompt, (a, b) -> a));
+        Map<Long, APrompt> promptMap = promptMapper.selectList(Wrappers.<APrompt>lambdaQuery()
+                        .isNotNull(APrompt::getNodeId))
+                .stream()
+                .collect(Collectors.toMap(APrompt::getNodeId, prompt -> prompt, (a, b) -> a));
         Map<Long, List<String>> mountMap = new HashMap<>();
         for (ANodeTool mount : nodeToolMapper.selectList(null)) {
             mountMap.computeIfAbsent(mount.getNodeId(), key -> new ArrayList<>()).add(mount.getToolName());
@@ -70,7 +76,8 @@ public class AOrchestrationService {
 
         Map<Long, ANodeTreeDTO> dtoMap = new LinkedHashMap<>();
         for (ANode node : nodes) {
-            dtoMap.put(node.getId(), toNodeDTO(node, mountMap.getOrDefault(node.getId(), List.of()), promptMap));
+            dtoMap.put(node.getId(), toNodeDTO(node, mountMap.getOrDefault(node.getId(), List.of()),
+                    promptMap.get(node.getId())));
         }
         List<ANodeTreeDTO> roots = new ArrayList<>();
         for (ANodeTreeDTO dto : dtoMap.values()) {
@@ -86,8 +93,8 @@ public class AOrchestrationService {
     }
 
     /**
-     * 保存节点：新增与编辑同一接口，工具勾选全量覆盖。
-     * 父节点改为自己的后代会被拒绝（防成环），受保护节点不能改标识或停用。
+     * 保存节点：新增与编辑同一接口，工具勾选全量覆盖，提示词按 node_id 维护。
+     * 新增节点必须同时给出提示词正文；提示词为空表示只改节点，正文仍要求非空。
      */
     @Transactional
     public void saveNode(ANodeReq req) {
@@ -103,53 +110,83 @@ public class AOrchestrationService {
                 .ne(!create, ANode::getId, req.getId()));
         BizAssert.isTrue(sameKey == null || sameKey == 0, ErrorCode.NODE_KEY_EXISTS);
 
-        // 受保护节点：标识不可改、不可停用
-        if (!create && ToolGroups.isProtectedNode(node.getNodeKey())) {
-            BizAssert.isTrue(node.getNodeKey().equals(nodeKey), ErrorCode.NODE_PROTECTED, "内置节点的标识不可修改");
-            BizAssert.isTrue(status != AgentConstants.STATUS_OFF, ErrorCode.NODE_PROTECTED, "内置节点不可停用");
-        }
-
-        // 父节点合法性：存在、非自身、非自身后代
+        // 父节点：存在、非自身、非自身后代（防成环）
         ANode parent = null;
         if (parentId != 0L) {
             parent = nodeMapper.selectById(parentId);
             BizAssert.notNull(parent, ErrorCode.NODE_TREE_INVALID, "上级节点不存在");
         }
-        BizAssert.isTrue(!create ? !parentId.equals(req.getId()) : true,
-                ErrorCode.NODE_TREE_INVALID, "上级节点不能是自身");
-        if (parent != null && !create) {
-            String ancestors = "," + (parent.getAncestors() == null ? "0" : parent.getAncestors()) + ",";
-            BizAssert.isTrue(!ancestors.contains("," + req.getId() + ","),
-                    ErrorCode.NODE_TREE_INVALID, "上级节点不能是自己的后代");
+        if (!create) {
+            BizAssert.isTrue(!parentId.equals(req.getId()),
+                    ErrorCode.NODE_TREE_INVALID, "上级节点不能是自身");
+            if (parent != null) {
+                String ancestors = "," + (parent.getAncestors() == null ? "0" : parent.getAncestors()) + ",";
+                BizAssert.isTrue(!ancestors.contains("," + req.getId() + ","),
+                        ErrorCode.NODE_TREE_INVALID, "上级节点不能是自己的后代");
+            }
         }
-        if (ToolGroups.NODE_ROOT.equals(nodeKey)) {
-            BizAssert.isTrue(parentId == 0L, ErrorCode.NODE_TREE_INVALID, "根节点不能有上级节点");
+
+        // 根唯一：parent_id=0 的节点只能有一个，且树里必须留着一个根
+        long rootCount = nodeMapper.selectCount(Wrappers.<ANode>lambdaQuery().eq(ANode::getParentId, 0L));
+        boolean wasRoot = !create && Long.valueOf(0L).equals(node.getParentId());
+        if (parentId == 0L) {
+            BizAssert.isTrue(create ? rootCount == 0 : (wasRoot || rootCount == 0),
+                    ErrorCode.NODE_TREE_INVALID, "根节点只能有一个");
         } else {
-            BizAssert.isTrue(parentId != 0L, ErrorCode.NODE_TREE_INVALID, "非根节点必须有上级节点");
+            BizAssert.isTrue(rootCount - (wasRoot ? 1 : 0) >= 1,
+                    ErrorCode.NODE_TREE_INVALID, "不能把唯一的根节点挂到别的节点下");
         }
 
         int nodeType = req.getNodeType() == null
                 ? (create ? 2 : node.getNodeType())
                 : req.getNodeType();
-        if (ToolGroups.NODE_ROOT.equals(nodeKey)) {
+        if (parentId == 0L) {
+            // 根固定为路由类型：它是路由判定的入口
             nodeType = 1;
         }
         BizAssert.isTrue(nodeType == 1 || nodeType == 2, ErrorCode.PARAM_ERROR, "节点类型只允许 1 路由 2 业务");
         BizAssert.isTrue(status == AgentConstants.STATUS_ON || status == AgentConstants.STATUS_OFF,
                 ErrorCode.PARAM_ERROR, "状态只允许 1 启用 2 停用");
+        // 上级链有停用节点时不能启用：新增直接落成停用，编辑则拒绝（与「停用前下级必须全停用」对称）
+        boolean ancestorDisabled = hasDisabledAncestor(parent);
+        if (ancestorDisabled) {
+            if (create) {
+                status = AgentConstants.STATUS_OFF;
+                log.info("上级链存在停用节点，新增节点默认停用：nodeKey={} parentId={}", nodeKey, parentId);
+            } else {
+                BizAssert.isTrue(status != AgentConstants.STATUS_ON, ErrorCode.NODE_ANCESTOR_DISABLED);
+            }
+        }
         // 业务节点的说明会作为上级路由的判定依据，必填
         BizAssert.isTrue(nodeType != 2 || StringUtils.hasText(req.getDescription()),
                 ErrorCode.PARAM_ERROR, "业务节点必须填写节点说明");
+        // 停用节点前，它的下级必须全部停用
+        if (!create && status == AgentConstants.STATUS_OFF) {
+            BizAssert.isTrue(!hasEnabledDescendant(node.getId()), ErrorCode.NODE_HAS_ENABLED_CHILDREN);
+        }
 
         List<String> toolNames = distinctTools(req.getToolNames());
         validateMount(toolNames);
+
+        // 提示词：节点必须有提示词正文；给了就校验非空，没给就要求库里已有非空正文
+        APrompt prompt = create ? null : promptMapper.selectOne(Wrappers.<APrompt>lambdaQuery()
+                .eq(APrompt::getNodeId, node.getId()));
+        ANodePromptReq promptReq = req.getPrompt();
+        if (promptReq != null) {
+            BizAssert.isTrue(StringUtils.hasText(promptReq.getSystemPrompt())
+                            && StringUtils.hasText(promptReq.getUserPrompt()),
+                    ErrorCode.PROMPT_REQUIRED, "提示词正文不能为空");
+        } else {
+            BizAssert.isTrue(prompt != null && StringUtils.hasText(prompt.getSystemPrompt())
+                            && StringUtils.hasText(prompt.getUserPrompt()),
+                    ErrorCode.PROMPT_REQUIRED);
+        }
 
         node.setParentId(parentId);
         node.setAncestors(buildAncestors(parent));
         node.setNodeKey(nodeKey);
         node.setNodeName(req.getNodeName().trim());
         node.setNodeType(nodeType);
-        node.setPromptKey(req.getPromptKey());
         node.setDescription(req.getDescription());
         node.setTriggerWords(req.getTriggerWords());
         node.setInjectMemory(req.getInjectMemory() == null ? 0 : req.getInjectMemory());
@@ -171,27 +208,34 @@ public class AOrchestrationService {
             nodeToolMapper.insert(mount);
         }
 
-        // 同一请求里带来的提示词
-        if (req.getPrompt() != null) {
-            BizAssert.notBlank(node.getPromptKey(), ErrorCode.PARAM_ERROR, "保存提示词前请先填写提示词标识");
-            ANodePromptReq prompt = req.getPrompt();
-            upsertPrompt(node.getPromptKey(), node.getNodeName(), prompt.getSystemPrompt(),
-                    prompt.getUserPrompt(), AgentConstants.STATUS_ON, prompt.getRemark());
+        // 提示词与节点同生命周期：名称与类型跟着节点走，正文按请求更新
+        if (promptReq != null) {
+            saveNodePrompt(node, prompt, promptReq, req.getOperatorId());
+        } else if (prompt != null) {
+            prompt.setName(node.getNodeName());
+            prompt.setPromptType(node.getNodeType());
+            promptMapper.updateById(prompt);
         }
         log.info("保存节点：id={} nodeKey={} 工具数={} 提示词={}", node.getId(), nodeKey, toolNames.size(),
-                req.getPrompt() != null);
+                promptReq != null);
     }
 
-    /** 删除节点：受保护节点与有子节点的节点拒绝 */
+    /** 删除节点：有下级节点拒绝；提示词与它的历史版本、工具挂载一并删除 */
     @Transactional
     public void deleteNode(Long id) {
         ANode node = getNode(id);
-        BizAssert.isTrue(!ToolGroups.isProtectedNode(node.getNodeKey()), ErrorCode.NODE_PROTECTED, "内置节点不可删除");
         Long children = nodeMapper.selectCount(Wrappers.<ANode>lambdaQuery().eq(ANode::getParentId, id));
         BizAssert.isTrue(children == null || children == 0, ErrorCode.NODE_HAS_CHILDREN);
         nodeMapper.deleteById(id);
         nodeToolMapper.delete(Wrappers.<ANodeTool>lambdaQuery().eq(ANodeTool::getNodeId, id));
-        log.info("删除节点：id={} nodeKey={}", id, node.getNodeKey());
+
+        APrompt prompt = promptMapper.selectOne(Wrappers.<APrompt>lambdaQuery().eq(APrompt::getNodeId, id));
+        if (prompt != null) {
+            promptVersionMapper.delete(Wrappers.<APromptVersion>lambdaQuery()
+                    .eq(APromptVersion::getPromptId, prompt.getId()));
+            promptMapper.deleteById(prompt.getId());
+        }
+        log.info("删除节点：id={} nodeKey={} 同时删除提示词={}", id, node.getNodeKey(), prompt != null);
     }
 
     // ==================== 工具注册表 ====================
@@ -237,61 +281,62 @@ public class AOrchestrationService {
 
     // ==================== 提示词 ====================
 
-    /** 提示词全量（含未挂节点的场景） */
+    /** 提示词全量：节点提示词与记忆/其他提示词 */
     public List<APromptDTO> prompts() {
         return promptMapper.selectList(Wrappers.<APrompt>lambdaQuery()
+                        .orderByAsc(APrompt::getPromptType)
                         .orderByAsc(APrompt::getId))
                 .stream()
                 .map(prompt -> BeanCopyUtils.copy(prompt, APromptDTO.class))
                 .toList();
     }
 
-    /** 单独保存提示词：保存即产生新版本 */
+    /** 按 id 改提示词正文：名称、类型、所属节点不可改；保存即产生新版本 */
     @Transactional
     public void savePrompt(APromptReq req) {
-        BizAssert.isTrue(req.getStatus() == null
-                        || req.getStatus() == AgentConstants.STATUS_ON
-                        || req.getStatus() == AgentConstants.STATUS_OFF,
-                ErrorCode.PARAM_ERROR, "状态只允许 1 生效 2 停用");
-        upsertPrompt(req.getPromptKey().trim(), req.getSceneName().trim(), req.getSystemPrompt(),
-                req.getUserPrompt(),
-                req.getStatus() == null ? AgentConstants.STATUS_ON : req.getStatus(),
-                req.getRemark());
+        APrompt prompt = promptMapper.selectById(req.getId());
+        BizAssert.notNull(prompt, ErrorCode.PROMPT_NOT_EXISTS);
+        BizAssert.isTrue(StringUtils.hasText(req.getSystemPrompt()) && StringUtils.hasText(req.getUserPrompt()),
+                ErrorCode.PROMPT_REQUIRED, "提示词正文不能为空");
+        prompt.setSystemPrompt(req.getSystemPrompt());
+        prompt.setUserPrompt(req.getUserPrompt());
+        prompt.setRemark(req.getRemark());
+        prompt.setVersion(prompt.getVersion() == null ? 1 : prompt.getVersion() + 1);
+        promptMapper.updateById(prompt);
+        insertHistory(prompt, req.getOperatorId());
+        log.info("保存提示词：id={} name={} version={}", prompt.getId(), prompt.getName(), prompt.getVersion());
     }
 
-    /** 提示词落库：版本号加一，同时写一条历史快照（历史只增不改） */
-    private void upsertPrompt(String promptKey, String sceneName, String systemPrompt,
-                              String userPrompt, int status, String remark) {
-        APrompt prompt = promptMapper.selectOne(Wrappers.<APrompt>lambdaQuery()
-                .eq(APrompt::getPromptKey, promptKey));
-        int nextVersion = prompt == null || prompt.getVersion() == null ? 1 : prompt.getVersion() + 1;
-        if (prompt == null) {
-            prompt = new APrompt();
-            prompt.setPromptKey(promptKey);
-            prompt.setSceneName(sceneName);
-            prompt.setSystemPrompt(systemPrompt);
-            prompt.setUserPrompt(userPrompt);
-            prompt.setVersion(nextVersion);
-            prompt.setStatus(status);
-            prompt.setRemark(remark);
-            promptMapper.insert(prompt);
-        } else {
-            prompt.setSceneName(sceneName);
-            prompt.setSystemPrompt(systemPrompt);
-            prompt.setUserPrompt(userPrompt);
-            prompt.setVersion(nextVersion);
-            prompt.setStatus(status);
-            prompt.setRemark(remark);
-            promptMapper.updateById(prompt);
-        }
+    /** 提示词历史版本（版本号倒序）；种子写入的首版没有快照，保存过才有 */
+    public List<APromptVersionDTO> promptVersions(long promptId) {
+        return promptVersionMapper.selectList(Wrappers.<APromptVersion>lambdaQuery()
+                        .eq(APromptVersion::getPromptId, promptId)
+                        .orderByDesc(APromptVersion::getVersion))
+                .stream()
+                .map(version -> BeanCopyUtils.copy(version, APromptVersionDTO.class))
+                .toList();
+    }
 
-        APromptVersion history = new APromptVersion();
-        history.setPromptKey(promptKey);
-        history.setVersion(nextVersion);
-        history.setSystemPrompt(systemPrompt);
-        history.setUserPrompt(userPrompt);
-        promptVersionMapper.insert(history);
-        log.info("保存提示词：promptKey={} version={}", promptKey, nextVersion);
+    /**
+     * 回滚：用指定版本的正文生成一个新版本，名称、类型、所属节点不变。
+     * 不删历史，回滚本身也留一条快照；回滚到当前版本没有意义，由前端置灰。
+     */
+    @Transactional
+    public void rollbackPrompt(long promptId, int version, Long operatorId) {
+        APrompt prompt = promptMapper.selectById(promptId);
+        BizAssert.notNull(prompt, ErrorCode.PROMPT_NOT_EXISTS);
+        APromptVersion history = promptVersionMapper.selectOne(Wrappers.<APromptVersion>lambdaQuery()
+                .eq(APromptVersion::getPromptId, promptId)
+                .eq(APromptVersion::getVersion, version));
+        BizAssert.notNull(history, ErrorCode.PROMPT_VERSION_NOT_EXISTS);
+
+        prompt.setSystemPrompt(history.getSystemPrompt());
+        prompt.setUserPrompt(history.getUserPrompt());
+        prompt.setRemark("回滚自 v" + version);
+        prompt.setVersion(prompt.getVersion() == null ? 1 : prompt.getVersion() + 1);
+        promptMapper.updateById(prompt);
+        insertHistory(prompt, operatorId);
+        log.info("回滚提示词：id={} 目标版本={} 新版本={}", promptId, version, prompt.getVersion());
     }
 
     // ==================== 内部方法 ====================
@@ -311,22 +356,78 @@ public class AOrchestrationService {
         return ancestors + "," + parent.getId();
     }
 
-    private ANodeTreeDTO toNodeDTO(ANode node, List<String> toolNames, Map<String, APrompt> promptMap) {
+    /** 是否存在启用中的下级节点：按祖先链判断，覆盖所有层级 */
+    private boolean hasEnabledDescendant(Long nodeId) {
+        String token = "," + nodeId + ",";
+        for (ANode other : nodeMapper.selectList(Wrappers.<ANode>lambdaQuery().ne(ANode::getId, nodeId))) {
+            String ancestors = "," + (other.getAncestors() == null ? "0" : other.getAncestors()) + ",";
+            if (ancestors.contains(token) && Integer.valueOf(AgentConstants.STATUS_ON).equals(other.getStatus())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 上级链（父节点及其所有祖先）是否存在停用节点：父节点为空即根，恒为 false */
+    private boolean hasDisabledAncestor(ANode parent) {
+        if (parent == null) {
+            return false;
+        }
+        List<Long> ids = new ArrayList<>();
+        for (String token : (parent.getAncestors() == null ? "0" : parent.getAncestors()).split(",")) {
+            String id = token.trim();
+            if (StringUtils.hasText(id) && !"0".equals(id)) {
+                ids.add(Long.parseLong(id));
+            }
+        }
+        ids.add(parent.getId());
+        Long disabled = nodeMapper.selectCount(Wrappers.<ANode>lambdaQuery()
+                .in(ANode::getId, ids)
+                .eq(ANode::getStatus, AgentConstants.STATUS_OFF));
+        return disabled != null && disabled > 0;
+    }
+
+    /** 节点提示词落库：保存即版本号加一，同时写一条历史快照 */
+    private void saveNodePrompt(ANode node, APrompt prompt, ANodePromptReq req, Long operatorId) {
+        if (prompt == null) {
+            prompt = new APrompt();
+            prompt.setNodeId(node.getId());
+            prompt.setVersion(1);
+            prompt.setName(node.getNodeName());
+            prompt.setPromptType(node.getNodeType());
+            prompt.setSystemPrompt(req.getSystemPrompt());
+            prompt.setUserPrompt(req.getUserPrompt());
+            prompt.setRemark(req.getRemark());
+            promptMapper.insert(prompt);
+        } else {
+            prompt.setName(node.getNodeName());
+            prompt.setPromptType(node.getNodeType());
+            prompt.setSystemPrompt(req.getSystemPrompt());
+            prompt.setUserPrompt(req.getUserPrompt());
+            prompt.setRemark(req.getRemark());
+            prompt.setVersion(prompt.getVersion() == null ? 1 : prompt.getVersion() + 1);
+            promptMapper.updateById(prompt);
+        }
+        insertHistory(prompt, operatorId);
+    }
+
+    /** 历史快照：只增不改，记下操作人 */
+    private void insertHistory(APrompt prompt, Long operatorId) {
+        APromptVersion history = new APromptVersion();
+        history.setPromptId(prompt.getId());
+        history.setVersion(prompt.getVersion());
+        history.setSystemPrompt(prompt.getSystemPrompt());
+        history.setUserPrompt(prompt.getUserPrompt());
+        history.setOperatorId(operatorId);
+        promptVersionMapper.insert(history);
+    }
+
+    private ANodeTreeDTO toNodeDTO(ANode node, List<String> toolNames, APrompt prompt) {
         ANodeTreeDTO dto = BeanCopyUtils.copy(node, ANodeTreeDTO.class);
         dto.setToolNames(new ArrayList<>(toolNames));
         dto.setChildren(new ArrayList<>());
-        dto.setBuiltin(ToolGroups.isProtectedNode(node.getNodeKey()));
-
-        APrompt prompt = node.getPromptKey() == null ? null : promptMap.get(node.getPromptKey());
-        if (prompt == null) {
-            dto.setPromptSource("内置");
-        } else if (Integer.valueOf(AgentConstants.STATUS_ON).equals(prompt.getStatus())) {
-            dto.setPromptSource("库内 v" + prompt.getVersion());
-            dto.setPromptVersion(prompt.getVersion());
-        } else {
-            dto.setPromptSource("库内已停用，回落内置");
-            dto.setPromptVersion(prompt.getVersion());
-        }
+        dto.setPromptId(prompt == null ? null : prompt.getId());
+        dto.setPromptVersion(prompt == null ? null : prompt.getVersion());
         return dto;
     }
 

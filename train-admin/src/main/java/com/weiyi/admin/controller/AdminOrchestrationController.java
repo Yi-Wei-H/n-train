@@ -5,10 +5,12 @@ import com.weiyi.agent.api.dto.ANodeReq;
 import com.weiyi.agent.api.dto.ANodeTreeDTO;
 import com.weiyi.agent.api.dto.APromptDTO;
 import com.weiyi.agent.api.dto.APromptReq;
+import com.weiyi.agent.api.dto.APromptVersionDTO;
 import com.weiyi.agent.api.dto.AToolDTO;
 import com.weiyi.agent.api.dto.AToolUpdateReq;
 import com.weiyi.admin.operlog.OperLog;
 import com.weiyi.common.core.result.Result;
+import com.weiyi.common.security.context.LoginContext;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.apache.shiro.authz.annotation.RequiresPermissions;
@@ -47,6 +49,7 @@ public class AdminOrchestrationController {
     @RequiresPermissions("a:node:save")
     @OperLog(module = "AI 编排", operation = "保存节点")
     public Result<Void> saveNode(@RequestBody @Valid ANodeReq req) {
+        req.setOperatorId(LoginContext.requireAdminId());
         agentOrchestrationApi.saveNode(req);
         return Result.ok();
     }
@@ -84,12 +87,29 @@ public class AdminOrchestrationController {
         return Result.ok(agentOrchestrationApi.prompts());
     }
 
-    /** 单独保存提示词（未挂节点的场景） */
+    /** 按 id 改提示词正文（记忆与其他提示词也在此维护） */
     @PostMapping("/prompt")
     @RequiresPermissions("a:prompt:save")
     @OperLog(module = "AI 编排", operation = "保存提示词")
     public Result<Void> savePrompt(@RequestBody @Valid APromptReq req) {
+        req.setOperatorId(LoginContext.requireAdminId());
         agentOrchestrationApi.savePrompt(req);
+        return Result.ok();
+    }
+
+    /** 提示词历史版本（版本号倒序） */
+    @GetMapping("/prompt/{id}/versions")
+    @RequiresPermissions("a:prompt:save")
+    public Result<List<APromptVersionDTO>> promptVersions(@PathVariable long id) {
+        return Result.ok(agentOrchestrationApi.promptVersions(id));
+    }
+
+    /** 回滚到指定版本：用旧正文生成新版本，历史只增不改 */
+    @PostMapping("/prompt/{id}/rollback/{version}")
+    @RequiresPermissions("a:prompt:save")
+    @OperLog(module = "AI 编排", operation = "回滚提示词")
+    public Result<Void> rollbackPrompt(@PathVariable long id, @PathVariable int version) {
+        agentOrchestrationApi.rollbackPrompt(id, version, LoginContext.requireAdminId());
         return Result.ok();
     }
 }

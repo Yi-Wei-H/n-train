@@ -446,6 +446,7 @@ COMMENT ON COLUMN a_memory_task_outbox.status IS '状态：0待投递 1已投递
 -- 对话节点树：根为路由节点，其余为业务节点，parent_id=0 即根
 -- description 非空时会原样进入上级路由提示词，业务节点必填
 -- 确认协议不入库：由确认流程与 a_ai_operation.type 承担，节点与工具都不存
+-- 提示词不入库：提示词挂在 a_prompt.node_id 上，每个节点有且只有一行
 -- root / chat 不可删、不可停用、不可改标识，由代码常量 PROTECTED_NODE_KEYS 拦截，本表不存标记
 -- ---------------------------------------------------------------------
 CREATE TABLE a_node
@@ -456,7 +457,6 @@ CREATE TABLE a_node
     node_key      VARCHAR(32)  NOT NULL,
     node_name     VARCHAR(64)  NOT NULL,
     node_type     SMALLINT     NOT NULL,
-    prompt_key    VARCHAR(64)  NULL,
     description   VARCHAR(255) NULL,
     trigger_words VARCHAR(255) NULL,
     inject_memory SMALLINT     NOT NULL DEFAULT 0,
@@ -476,7 +476,6 @@ COMMENT ON COLUMN a_node.ancestors IS '祖先节点 ID 链（逗号分隔）';
 COMMENT ON COLUMN a_node.node_key IS '节点标识（全局唯一）';
 COMMENT ON COLUMN a_node.node_name IS '节点名称';
 COMMENT ON COLUMN a_node.node_type IS '节点类型（1 路由 / 2 业务）';
-COMMENT ON COLUMN a_node.prompt_key IS '提示词标识（a_prompt.prompt_key）';
 COMMENT ON COLUMN a_node.description IS '节点说明';
 COMMENT ON COLUMN a_node.trigger_words IS '强制切换词（逗号分隔）';
 COMMENT ON COLUMN a_node.inject_memory IS '是否注入长期记忆（1 是 / 0 否）';
@@ -543,36 +542,40 @@ COMMENT ON COLUMN a_tool.created_at IS '创建时间';
 COMMENT ON COLUMN a_tool.updated_at IS '更新时间';
 
 -- ---------------------------------------------------------------------
--- 提示词：一个场景一行，库内版本覆盖代码内置版本；表为空时全部走内置
--- 保存时按提示词契约校验占位符，渲染失败回落到代码内置版本
+-- 提示词：节点的衍生表，每个节点有且只有一行；记忆与其他提示词不属于任何节点
+-- 节点提示词的 name 冗余节点名称，改名时同步；记忆提示词由代码按 name 查询
+-- 是否生效跟随节点状态，本表不存状态；正文由应用层保证非空，没有内置模板可回落
+-- 与节点同一生命周期：本表不存逻辑删除标记，节点删除时提示词与历史版本一并物理删除
+-- 记忆与其他提示词由 SQL 手工新增，管理端不提供新增与删除
 -- ---------------------------------------------------------------------
 CREATE TABLE a_prompt
 (
     id            BIGINT       NOT NULL,
-    prompt_key    VARCHAR(64)  NOT NULL,
-    scene_name    VARCHAR(64)  NOT NULL,
-    system_prompt TEXT         NOT NULL,
-    user_prompt   TEXT         NOT NULL,
+    node_id       BIGINT       NULL,
+    name          VARCHAR(64)  NOT NULL,
+    prompt_type   SMALLINT     NOT NULL,
+    system_prompt TEXT         NOT NULL DEFAULT '',
+    user_prompt   TEXT         NOT NULL DEFAULT '',
     version       INT          NOT NULL DEFAULT 1,
-    status        SMALLINT     NOT NULL DEFAULT 1,
     remark        VARCHAR(255) NULL,
-    deleted       SMALLINT     NOT NULL DEFAULT 0,
     created_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
     updated_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
     PRIMARY KEY (id)
 );
-CREATE UNIQUE INDEX uk_prompt_key ON a_prompt (prompt_key);
+-- 节点提示词按 node_id 唯一（NULL 不参与唯一，记忆与其他提示词可多行）
+-- 记忆与其他提示词按 name 唯一：代码按名称查询，不能有歧义
+CREATE UNIQUE INDEX uk_prompt_node ON a_prompt (node_id);
+CREATE UNIQUE INDEX uk_prompt_name ON a_prompt (name) WHERE node_id IS NULL;
 
 COMMENT ON TABLE a_prompt IS '提示词';
 COMMENT ON COLUMN a_prompt.id IS '主键';
-COMMENT ON COLUMN a_prompt.prompt_key IS '提示词标识（全局唯一）';
-COMMENT ON COLUMN a_prompt.scene_name IS '场景名称';
+COMMENT ON COLUMN a_prompt.node_id IS '节点 ID（记忆与其他提示词为空）';
+COMMENT ON COLUMN a_prompt.name IS '名称';
+COMMENT ON COLUMN a_prompt.prompt_type IS '提示词类型（1 路由 / 2 业务 / 3 记忆 / 4 其他）';
 COMMENT ON COLUMN a_prompt.system_prompt IS 'system 提示词正文';
 COMMENT ON COLUMN a_prompt.user_prompt IS 'user 提示词正文';
 COMMENT ON COLUMN a_prompt.version IS '版本号';
-COMMENT ON COLUMN a_prompt.status IS '状态（1 生效 / 2 停用）';
-COMMENT ON COLUMN a_prompt.remark IS '变更说明';
-COMMENT ON COLUMN a_prompt.deleted IS '是否逻辑删除（1 是 / 0 否）';
+COMMENT ON COLUMN a_prompt.remark IS '最近一次变更说明';
 COMMENT ON COLUMN a_prompt.created_at IS '创建时间';
 COMMENT ON COLUMN a_prompt.updated_at IS '更新时间';
 
@@ -582,7 +585,7 @@ COMMENT ON COLUMN a_prompt.updated_at IS '更新时间';
 CREATE TABLE a_prompt_version
 (
     id            BIGINT      NOT NULL,
-    prompt_key    VARCHAR(64) NOT NULL,
+    prompt_id     BIGINT      NOT NULL,
     version       INT         NOT NULL,
     system_prompt TEXT        NOT NULL,
     user_prompt   TEXT        NOT NULL,
@@ -590,10 +593,11 @@ CREATE TABLE a_prompt_version
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (id)
 );
+CREATE UNIQUE INDEX uk_prompt_version ON a_prompt_version (prompt_id, version);
 
 COMMENT ON TABLE a_prompt_version IS '提示词历史版本';
 COMMENT ON COLUMN a_prompt_version.id IS '主键';
-COMMENT ON COLUMN a_prompt_version.prompt_key IS '提示词标识';
+COMMENT ON COLUMN a_prompt_version.prompt_id IS '提示词 ID（a_prompt.id）';
 COMMENT ON COLUMN a_prompt_version.version IS '版本号';
 COMMENT ON COLUMN a_prompt_version.system_prompt IS 'system 提示词正文';
 COMMENT ON COLUMN a_prompt_version.user_prompt IS 'user 提示词正文';

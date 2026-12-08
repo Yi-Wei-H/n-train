@@ -20,8 +20,8 @@ public class APromptVersion implements Serializable {
     @TableId(type = IdType.ASSIGN_ID)
     private Long id;
 
-    /** 提示词标识 */
-    private String promptKey;
+    /** 提示词 ID（a_prompt.id） */
+    private Long promptId;
 
     /** 版本号 */
     private Integer version;

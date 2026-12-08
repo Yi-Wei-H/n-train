@@ -5,6 +5,7 @@ import com.weiyi.agent.api.dto.ANodeReq;
 import com.weiyi.agent.api.dto.ANodeTreeDTO;
 import com.weiyi.agent.api.dto.APromptDTO;
 import com.weiyi.agent.api.dto.APromptReq;
+import com.weiyi.agent.api.dto.APromptVersionDTO;
 import com.weiyi.agent.api.dto.AToolDTO;
 import com.weiyi.agent.api.dto.AToolUpdateReq;
 import com.weiyi.agent.server.service.AOrchestrationService;
@@ -53,5 +54,15 @@ public class OrchestrationController implements AgentOrchestrationApi {
     @Override
     public void savePrompt(@Valid APromptReq req) {
         orchestrationService.savePrompt(req);
+    }
+
+    @Override
+    public List<APromptVersionDTO> promptVersions(long id) {
+        return orchestrationService.promptVersions(id);
+    }
+
+    @Override
+    public void rollbackPrompt(long id, int version, Long operatorId) {
+        orchestrationService.rollbackPrompt(id, version, operatorId);
     }
 }

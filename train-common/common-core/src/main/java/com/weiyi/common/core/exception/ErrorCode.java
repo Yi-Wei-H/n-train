@@ -82,12 +82,15 @@ public enum ErrorCode {
     // ---------- agent：AI 编排（节点树 / 工具 / 提示词） ----------
     NODE_NOT_EXISTS(48001, "节点不存在"),
     NODE_KEY_EXISTS(48002, "节点标识已存在"),
-    NODE_PROTECTED(48003, "该节点为内置节点，不允许此操作"),
     NODE_TREE_INVALID(48004, "节点层级不合法"),
     NODE_HAS_CHILDREN(48005, "存在子节点，请先删除子节点"),
+    NODE_HAS_ENABLED_CHILDREN(48011, "存在启用中的下级节点，请先停用下级节点"),
+    NODE_ANCESTOR_DISABLED(48013, "上级节点已停用，请先启用上级节点"),
     TOOL_NOT_EXISTS(48006, "工具不存在"),
     TOOL_NOT_MOUNTABLE(48007, "该工具不可挂到对话节点"),
-    PROMPT_NOT_EXISTS(48009, "提示词不存在");
+    PROMPT_NOT_EXISTS(48009, "提示词不存在"),
+    PROMPT_REQUIRED(48012, "节点必须填写提示词"),
+    PROMPT_VERSION_NOT_EXISTS(48010, "提示词版本不存在");
 
     private final int code;
     private final String message;

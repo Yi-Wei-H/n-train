@@ -8,7 +8,7 @@ import lombok.Data;
 import lombok.EqualsAndHashCode;
 
 /**
- * 对话节点树：parent_id=0 为根。
+ * 对话节点树：parent_id=0 为根，根唯一且固定为路由类型；提示词挂在 a_prompt.node_id 上。
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -29,10 +29,6 @@ public class ANode extends BaseTimeEntity {
 
     /** 节点类型：1 路由 2 业务 */
     private Integer nodeType;
-
-    /** 提示词标识（a_prompt.prompt_key）；更新传空即清空 */
-    @TableField(updateStrategy = FieldStrategy.ALWAYS)
-    private String promptKey;
 
     /** 节点说明；更新传空即清空 */
     @TableField(updateStrategy = FieldStrategy.ALWAYS)
