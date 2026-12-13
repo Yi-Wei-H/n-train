@@ -3,6 +3,7 @@ package com.weiyi.agent.server.ai.tool;
 import com.weiyi.agent.server.config.AgentProperties;
 import com.weiyi.agent.server.constant.AgentConstants;
 import com.weiyi.agent.server.constant.ToolConstants;
+import com.weiyi.agent.server.constant.ToolGroup;
 import com.weiyi.agent.server.entity.AOperation;
 import com.weiyi.agent.server.ai.tool.OperationService;
 import com.weiyi.business.api.api.TicketQueryApi;
@@ -50,6 +51,7 @@ public class PrepareTools {
     @Tool(name = "prepareBuy",
             description = "购票预检：校验所选车票、席别与乘车人，生成订单确认摘要等待用户确认；不会直接下单，必须等用户明确确认。"
                     + "同一时间只有一张待确认单，往返或多段行程逐段办理：上一段确认或取消后再办理下一段")
+    @ToolMeta(displayName = "购票预检", group = ToolGroup.TICKET_BUY, riskLevel = 2, sortNo = 7)
     public String prepareBuy(
             @ToolParam(description = "当前有效查询列表标识 listToken") String listToken,
             @ToolParam(description = "用户选中的车票引用 ticketRef") String ticketRef,
@@ -177,6 +179,7 @@ public class PrepareTools {
 
     @Tool(name = "prepareRefund",
             description = "退票预检：校验订单归属与可退状态，生成退票确认摘要等待用户确认；不会直接退款，必须等用户明确确认")
+    @ToolMeta(displayName = "退票预检", group = ToolGroup.TICKET_REFUND, riskLevel = 2, sortNo = 8)
     public String prepareRefund(
             @ToolParam(description = "订单引用 orderRef") String orderRef,
             @ToolParam(description = "要退的票明细引用列表 itemRefs") List<String> itemRefs,

@@ -30,8 +30,8 @@ INSERT INTO a_quick_card (id, card_name, prompt_text, icon, sort_no) VALUES
 INSERT INTO a_node (id, parent_id, ancestors, node_key, node_name, node_type, description, trigger_words, inject_memory, fsm_state, sort_no, status) VALUES
 (1, 0, '0',        'root',          '顶层路由', 1, NULL,                                                   NULL,                  0, NULL,            0, 1),
 (2, 1, '0,1',      'chat',          '普通交流', 2, '日常交流、问候寒暄、与车票业务无关的常识问答',         NULL,                  1, 'CHAT',          1, 1),
-(3, 1, '0,1',      'ticket_query',  '查票',     2, '查询车次、余票、时刻、票价等车票信息',                 NULL,                  0, 'QUERY_FILLING', 2, 1),
-(4, 1, '0,1',      'ticket_buy',    '购票',     2, '购买车票，含选车次、选席别、选乘车人、下单',           '下单,购票,买票,订票', 0, 'BUY_AGENT',     3, 1),
+(3, 1, '0,1',      'ticket_query',  '查票',     2, '查询车次、余票、时刻、票价等车票信息',                 NULL,                  1, 'QUERY_FILLING', 2, 1),
+(4, 1, '0,1',      'ticket_buy',    '购票',     2, '购买车票，含选车次、选席别、选乘车人、下单',           '下单,购票,买票,订票', 1, 'BUY_AGENT',     3, 1),
 (5, 1, '0,1',      'ticket_refund', '退票',     2, '退票、取消订单，含为退票查询本人订单',                 '退票,退款',           0, 'REFUND_AGENT',  4, 1),
 (6, 1, '0,1',      'clarify',       '澄清引导', 2, '意图不明确或多个意图混杂，无法可靠判定',               NULL,                  0, NULL,            5, 1),
 (7, 1, '0,1',      'rag_question',  '知识问答', 2, '铁路规章、购票退票规则、出行政策等知识咨询',           NULL,                  0, NULL,            6, 2);

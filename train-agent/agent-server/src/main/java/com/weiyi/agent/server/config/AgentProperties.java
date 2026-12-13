@@ -41,11 +41,8 @@ public class AgentProperties {
     // 意图路由：置信阈值与路由上下文轮数
     private Router router = new Router();
 
-    /**
-     * 提示词模板路径覆盖：key = 场景-角色（如 intent-router-system、chat-user），
-     * 缺省 classpath:prompts/&lt;key&gt;.st；Nacos 只可调整路径，模板正文随应用发布。
-     */
-    private Map<String, String> prompts = new LinkedHashMap<>();
+    /** AI 编排配置（提示词变量契约等，支持 Nacos 动态配置与扩展） */
+    private Orchestration orchestration = new Orchestration();
 
     @Data
     public static class Memory {
@@ -159,4 +156,109 @@ public class AgentProperties {
         private Integer maxRequestBodyBytes = 32768;
     }
 
+    @Data
+    public static class Orchestration {
+
+        /**
+         * 提示词变量契约（key 为 node_key 或非节点提示词 name）。
+         * 先在后台新建节点，再在 Nacos 补充契约并重启后即可接入引擎。
+         */
+        private Map<String, PromptContract> promptContracts = defaultPromptContracts();
+
+        private static Map<String, PromptContract> defaultPromptContracts() {
+            Map<String, PromptContract> map = new LinkedHashMap<>();
+            map.put("root", PromptContract.of(
+                    List.of(), List.of(),
+                    List.of("sessionState", "historyMessages", "userContent"),
+                    List.of("historyMessages", "userContent"),
+                    true));
+            map.put("chat", PromptContract.of(
+                    List.of(), List.of(),
+                    List.of("longTermMemory", "conversationSummary", "historyMessages", "cardData", "userContent"),
+                    List.of("historyMessages", "userContent"),
+                    false));
+            map.put("ticket_query", PromptContract.of(
+                    List.of(), List.of(),
+                    List.of("currentDate", "longTermMemory", "taskState", "historyMessages", "userContent"),
+                    List.of("historyMessages", "userContent"),
+                    false));
+            map.put("ticket_buy", PromptContract.of(
+                    List.of(), List.of(),
+                    List.of("currentDate", "longTermMemory", "taskState", "historyMessages", "userContent"),
+                    List.of("historyMessages", "userContent"),
+                    false));
+            map.put("ticket_refund", PromptContract.of(
+                    List.of(), List.of(),
+                    List.of("currentDate", "taskState", "historyMessages", "userContent"),
+                    List.of("historyMessages", "userContent"),
+                    false));
+            map.put("clarify", PromptContract.of(
+                    List.of(), List.of(),
+                    List.of("historyMessages", "userContent"),
+                    List.of("historyMessages", "userContent"),
+                    false));
+            map.put("rag_question", PromptContract.of(
+                    List.of(), List.of(),
+                    List.of("knowledgeSegments", "historyMessages", "userContent"),
+                    List.of("historyMessages", "userContent"),
+                    false));
+            map.put("task-switch", PromptContract.of(
+                    List.of(), List.of(),
+                    List.of("currentState", "taskSummary", "historyMessages", "userContent"),
+                    List.of("currentState", "historyMessages", "userContent"),
+                    true));
+            map.put("title-naming", PromptContract.of(
+                    List.of(), List.of(),
+                    List.of("firstInput"),
+                    List.of("firstInput"),
+                    false));
+            map.put("memory-note-update", PromptContract.of(
+                    List.of("noteMaxLength"), List.of(),
+                    List.of("currentDate", "triggerNote", "oldNote", "deepMemory", "newRounds"),
+                    List.of("oldNote", "newRounds"),
+                    false));
+            map.put("memory-dream-distill", PromptContract.of(
+                    List.of(), List.of(),
+                    List.of("currentDate", "batchInfo", "memoryNote", "newRounds"),
+                    List.of("newRounds"),
+                    false));
+            map.put("memory-dream-restructure", PromptContract.of(
+                    List.of("deepMaxLength", "noteMaxLength"), List.of(),
+                    List.of("currentDate", "distillate", "deepMemory", "memoryNote"),
+                    List.of("distillate", "deepMemory"),
+                    false));
+            return map;
+        }
+    }
+
+    @Data
+    public static class PromptContract {
+
+        /** system 提示词允许使用的变量 */
+        private List<String> systemAllowed = List.of();
+
+        /** system 提示词必须包含的变量 */
+        private List<String> systemRequired = List.of();
+
+        /** user 提示词允许使用的变量 */
+        private List<String> userAllowed = List.of();
+
+        /** user 提示词必须包含的变量 */
+        private List<String> userRequired = List.of();
+
+        /** 是否结构化输出（schema 由代码追加） */
+        private boolean structuredOutput;
+
+        public static PromptContract of(List<String> systemAllowed, List<String> systemRequired,
+                                        List<String> userAllowed, List<String> userRequired,
+                                        boolean structuredOutput) {
+            PromptContract contract = new PromptContract();
+            contract.setSystemAllowed(systemAllowed);
+            contract.setSystemRequired(systemRequired);
+            contract.setUserAllowed(userAllowed);
+            contract.setUserRequired(userRequired);
+            contract.setStructuredOutput(structuredOutput);
+            return contract;
+        }
+    }
 }

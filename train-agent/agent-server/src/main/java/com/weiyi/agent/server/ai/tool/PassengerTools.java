@@ -1,6 +1,7 @@
 package com.weiyi.agent.server.ai.tool;
 
 import com.weiyi.agent.server.constant.ToolConstants;
+import com.weiyi.agent.server.constant.ToolGroup;
 import com.weiyi.member.api.api.PassengerApi;
 import com.weiyi.member.api.dto.MemberPassengerDTO;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +29,7 @@ public class PassengerTools {
 
     @Tool(name = "listPassengers",
             description = "查询当前用户名下乘车人列表（姓名脱敏），返回 passengerRef 供购票预检引用；只能查询本人乘车人")
+    @ToolMeta(displayName = "乘车人列表", group = ToolGroup.PASSENGER, riskLevel = 1, sortNo = 4)
     public String listPassengers(
             @ToolParam(required = false, description = "按姓名筛选的关键词") String keyword,
             ToolContext toolContext) {

@@ -1,8 +1,7 @@
 package com.weiyi.agent.server.constant;
 
 /**
- * 提示词场景：与 resources/prompts/ 下 {scene}-system.st / {scene}-user.st 模板对一一对应，
- * 场景名即模板文件名前缀，禁止同场景出现多个隐式默认文件。
+ * 非节点系统提示词名称与既有场景标识（与 {@code a_prompt.name} 及 Nacos 契约 key 对应）。
  */
 public enum PromptScene {
 

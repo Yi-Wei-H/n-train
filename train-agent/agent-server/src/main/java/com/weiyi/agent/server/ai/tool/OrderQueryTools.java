@@ -1,6 +1,7 @@
 package com.weiyi.agent.server.ai.tool;
 
 import com.weiyi.agent.server.constant.ToolConstants;
+import com.weiyi.agent.server.constant.ToolGroup;
 import com.weiyi.common.core.result.PageResult;
 import com.weiyi.member.api.api.OrderBizApi;
 import com.weiyi.member.api.dto.MemberOrderDTO;
@@ -30,6 +31,7 @@ public class OrderQueryTools {
 
     @Tool(name = "listMyOrders",
             description = "查询当前用户近期订单（含车票明细与可退标记），返回 orderRef 与可退明细 itemRef 供退票预检引用；只能查本人订单")
+    @ToolMeta(displayName = "我的订单", group = ToolGroup.ORDER, riskLevel = 1, sortNo = 5)
     public String listMyOrders(
             @ToolParam(required = false, description = "订单状态码筛选") Integer orderStatus,
             @ToolParam(required = false, description = "页码，默认 1") Integer pageNum,

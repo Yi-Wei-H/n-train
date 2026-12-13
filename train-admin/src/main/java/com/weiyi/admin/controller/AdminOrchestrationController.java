@@ -3,6 +3,8 @@ package com.weiyi.admin.controller;
 import com.weiyi.agent.api.api.AgentOrchestrationApi;
 import com.weiyi.agent.api.dto.ANodeReq;
 import com.weiyi.agent.api.dto.ANodeTreeDTO;
+import com.weiyi.agent.api.dto.APromptCheckDTO;
+import com.weiyi.agent.api.dto.APromptCheckReq;
 import com.weiyi.agent.api.dto.APromptDTO;
 import com.weiyi.agent.api.dto.APromptReq;
 import com.weiyi.agent.api.dto.APromptVersionDTO;
@@ -95,6 +97,13 @@ public class AdminOrchestrationController {
         req.setOperatorId(LoginContext.requireAdminId());
         agentOrchestrationApi.savePrompt(req);
         return Result.ok();
+    }
+
+    /** 提示词校验与样例预览渲染 */
+    @PostMapping("/prompt/check")
+    @RequiresPermissions("a:node:list")
+    public Result<APromptCheckDTO> checkPrompt(@RequestBody @Valid APromptCheckReq req) {
+        return Result.ok(agentOrchestrationApi.checkPrompt(req));
     }
 
     /** 提示词历史版本（版本号倒序） */

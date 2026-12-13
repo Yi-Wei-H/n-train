@@ -76,6 +76,11 @@ public class RedisService {
         return value;
     }
 
+    /** 原子计数 +1（无 TTL，用于配置版本号等持久递增键） */
+    public long increment(String key) {
+        return redissonClient.getAtomicLong(key).incrementAndGet();
+    }
+
     /** 读计数当前值（与 increment 配对，RAtomicLong 非 JSON 编码，不能用 get 读） */
     public long getCounter(String key) {
         return redissonClient.getAtomicLong(key).get();

@@ -1,6 +1,7 @@
 package com.weiyi.agent.server.ai.tool;
 
 import com.weiyi.agent.server.config.AgentProperties;
+import com.weiyi.agent.server.constant.ToolGroup;
 import com.weiyi.agent.server.entity.AMemoryNote;
 import com.weiyi.agent.server.service.memory.MemoryCommandValidator;
 import com.weiyi.agent.server.service.memory.MemoryDocumentService;
@@ -31,6 +32,7 @@ public class MemoryNoteTools {
     @Tool(name = "readMemoryNote",
             description = "读取当前账户记忆笔记的全文。笔记已在提示词中给出，一般无需调用；"
                     + "只在写入被告知版本冲突时，用它获取最新笔记")
+    @ToolMeta(displayName = "读记忆笔记", group = ToolGroup.MEMORY, riskLevel = 1, sortNo = 9)
     public String read(ToolContext toolContext) {
         MemoryToolContext ctx = MemoryToolContext.from(toolContext);
         AMemoryNote note = documentService.noteOf(ctx.getUserId());
@@ -43,6 +45,7 @@ public class MemoryNoteTools {
     @Tool(name = "writeMemoryNote",
             description = "用传入的整篇 Markdown 覆写当前账户的记忆笔记（整篇替换，不是追加）；"
                     + "所有条目都已用不上时提交空字符串")
+    @ToolMeta(displayName = "写记忆笔记", group = ToolGroup.MEMORY, riskLevel = 2, sortNo = 10)
     public String write(
             @ToolParam(description = "新的记忆笔记全文（Markdown）") String content,
             ToolContext toolContext) {

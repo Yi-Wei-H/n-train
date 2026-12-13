@@ -90,7 +90,10 @@ public enum ErrorCode {
     TOOL_NOT_MOUNTABLE(48007, "该工具不可挂到对话节点"),
     PROMPT_NOT_EXISTS(48009, "提示词不存在"),
     PROMPT_REQUIRED(48012, "节点必须填写提示词"),
-    PROMPT_VERSION_NOT_EXISTS(48010, "提示词版本不存在");
+    PROMPT_VERSION_NOT_EXISTS(48010, "提示词版本不存在"),
+    NODE_FSM_DUPLICATE(48014, "该 FSM 状态已被其他启用节点占用"),
+    PROMPT_INVALID(48015, "提示词校验不通过"),
+    ORCH_CONFIG_INVALID(48016, "AI 编排配置不可用");
 
     private final int code;
     private final String message;

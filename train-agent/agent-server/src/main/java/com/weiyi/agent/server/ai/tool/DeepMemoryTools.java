@@ -1,6 +1,7 @@
 package com.weiyi.agent.server.ai.tool;
 
 import com.weiyi.agent.server.config.AgentProperties;
+import com.weiyi.agent.server.constant.ToolGroup;
 import com.weiyi.agent.server.entity.AUserMemoryDeep;
 import com.weiyi.agent.server.service.memory.MemoryCommandValidator;
 import com.weiyi.agent.server.service.memory.MemoryDocumentService;
@@ -33,6 +34,7 @@ public class DeepMemoryTools {
     @Tool(name = "readDeepMemory",
             description = "读取当前账户深记忆的全文。深记忆已在提示词中给出，一般无需调用；"
                     + "只在写入被告知版本冲突时，用它获取最新内容")
+    @ToolMeta(displayName = "读深记忆", group = ToolGroup.MEMORY, riskLevel = 1, sortNo = 11)
     public String read(ToolContext toolContext) {
         MemoryToolContext ctx = MemoryToolContext.from(toolContext);
         AUserMemoryDeep deep = documentService.deepOf(ctx.getUserId());
@@ -45,6 +47,7 @@ public class DeepMemoryTools {
     @Tool(name = "writeDeepMemory",
             description = "用传入的整篇 Markdown 覆写当前账户的深记忆（整篇替换，不是追加）；"
                     + "所有内容都不再成立时提交空字符串")
+    @ToolMeta(displayName = "写深记忆", group = ToolGroup.MEMORY, riskLevel = 2, sortNo = 12)
     public String write(
             @ToolParam(description = "新的深记忆全文（Markdown）") String content,
             ToolContext toolContext) {

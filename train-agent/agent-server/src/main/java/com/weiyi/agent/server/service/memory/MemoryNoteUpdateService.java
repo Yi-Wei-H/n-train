@@ -1,7 +1,6 @@
 package com.weiyi.agent.server.service.memory;
 
 import com.weiyi.agent.server.ai.prompt.PromptAssembler;
-import com.weiyi.agent.server.ai.prompt.PromptTemplates;
 import com.weiyi.agent.server.ai.provider.LlmProviderRegistry;
 import com.weiyi.agent.server.ai.provider.TokenUsage;
 import com.weiyi.agent.server.ai.tool.MemoryNoteTools;
@@ -15,6 +14,7 @@ import com.weiyi.agent.server.entity.AMemoryNote;
 import com.weiyi.agent.server.entity.AMessage;
 import com.weiyi.agent.server.entity.AModel;
 import com.weiyi.agent.server.entity.AUserMemoryDeep;
+import com.weiyi.agent.server.service.NodeRegistry;
 import com.weiyi.agent.server.service.conversation.AMessageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -52,7 +52,7 @@ public class MemoryNoteUpdateService {
     private final MemoryTaskSupport taskSupport;
     private final AMessageService messageService;
     private final LlmProviderRegistry llmProviderRegistry;
-    private final PromptTemplates promptTemplates;
+    private final NodeRegistry nodeRegistry;
     private final PromptAssembler promptAssembler;
     private final MemoryNoteTools memoryNoteTools;
     private final AgentProperties agentProperties;
@@ -91,9 +91,9 @@ public class MemoryNoteUpdateService {
         vars.put("deepMemory", promptAssembler.wrap("memory", MemoryDocumentService.textOrNone(
                 deep == null ? null : deep.getContent())));
         vars.put("newRounds", promptAssembler.wrap("history", renderRounds(messages)));
-        String systemPrompt = promptAssembler.secureSystem(
-                promptTemplates.system(PromptScene.MEMORY_NOTE_UPDATE).render(vars), false);
-        String userPrompt = promptTemplates.user(PromptScene.MEMORY_NOTE_UPDATE).render(vars);
+        NodeRegistry.CompiledPrompt prompt = nodeRegistry.requirePromptByName(PromptScene.MEMORY_NOTE_UPDATE.key());
+        String systemPrompt = promptAssembler.secureSystem(prompt.system().render(vars), false);
+        String userPrompt = prompt.user().render(vars);
 
         MemoryToolContext ctx = new MemoryToolContext(userId, memoryEpoch, coveredTo);
         ctx.setNoteVersion(note == null ? null : note.getVersion());

@@ -19,6 +19,9 @@ public class AToolDTO {
     /** 工具组编码（ToolGroup 枚举） */
     private String toolGroup;
 
+    /** 工具组中文名称（ToolGroup 枚举） */
+    private String groupName;
+
     private String displayName;
 
     /** 后台说明，本表唯一可编辑的文字列 */

@@ -2,6 +2,7 @@ package com.weiyi.agent.server.ai.tool;
 
 import com.weiyi.agent.server.constant.AgentConstants;
 import com.weiyi.agent.server.constant.ToolConstants;
+import com.weiyi.agent.server.constant.ToolGroup;
 import com.weiyi.agent.server.entity.AOperation;
 import com.weiyi.common.core.util.JacksonUtil;
 import lombok.RequiredArgsConstructor;
@@ -41,6 +42,7 @@ public class OperationQueryTools {
             description = "查询本会话最近生成过的确认单（购票/退票），以及用户在卡片上对每张确认单的选择："
                     + "等待用户选择、已确认并成功、用户已取消、用户没有选择等。"
                     + "回答用户是否已下单、某段行程办到哪一步之前先调用它，以查询结果为准，不凭对话记录推断")
+    @ToolMeta(displayName = "确认单查询", group = ToolGroup.OPERATION, riskLevel = 1, sortNo = 6)
     public String listConfirmRecords(ToolContext toolContext) {
         ToolExecutionContext ctx = ToolContexts.from(toolContext);
         List<AOperation> records = operationService.listRecent(ctx.userId(), ctx.conversationId(), RECENT_LIMIT);

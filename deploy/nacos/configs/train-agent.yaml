@@ -61,32 +61,82 @@ ntrain:
     dimensions: 1024
     # 聊天上下文的消息条数
     messageCount: 20
-    # 提示词模板路径：key=场景-角色，缺省 classpath:prompts/<key>.st；Nacos 只调路径，正文随应用发布
-    prompts:
-      intent-router-system: classpath:prompts/intent-router-system.st
-      intent-router-user: classpath:prompts/intent-router-user.st
-      task-switch-system: classpath:prompts/task-switch-system.st
-      task-switch-user: classpath:prompts/task-switch-user.st
-      clarify-system: classpath:prompts/clarify-system.st
-      clarify-user: classpath:prompts/clarify-user.st
-      chat-system: classpath:prompts/chat-system.st
-      chat-user: classpath:prompts/chat-user.st
-      query-system: classpath:prompts/query-system.st
-      query-user: classpath:prompts/query-user.st
-      buy-system: classpath:prompts/buy-system.st
-      buy-user: classpath:prompts/buy-user.st
-      refund-system: classpath:prompts/refund-system.st
-      refund-user: classpath:prompts/refund-user.st
-      title-naming-system: classpath:prompts/title-naming-system.st
-      title-naming-user: classpath:prompts/title-naming-user.st
-      memory-note-update-system: classpath:prompts/memory-note-update-system.st
-      memory-note-update-user: classpath:prompts/memory-note-update-user.st
-      memory-dream-distill-system: classpath:prompts/memory-dream-distill-system.st
-      memory-dream-distill-user: classpath:prompts/memory-dream-distill-user.st
-      memory-dream-restructure-system: classpath:prompts/memory-dream-restructure-system.st
-      memory-dream-restructure-user: classpath:prompts/memory-dream-restructure-user.st
-      rag-system: classpath:prompts/rag-system.st
-      rag-user: classpath:prompts/rag-user.st
+    # AI 编排提示词变量契约（key 为 node_key 或非节点提示词 name）
+    # 节点可先在管理端创建（未登记契约时不阻断入库），后续补充契约并重启即可接入引擎；非节点提示词须登记契约
+    orchestration:
+      prompt-contracts:
+        root:
+          system-allowed: []
+          system-required: []
+          user-allowed: [sessionState, historyMessages, userContent]
+          user-required: [historyMessages, userContent]
+          structured-output: true
+        chat:
+          system-allowed: []
+          system-required: []
+          user-allowed: [longTermMemory, conversationSummary, historyMessages, cardData, userContent]
+          user-required: [historyMessages, userContent]
+          structured-output: false
+        ticket_query:
+          system-allowed: []
+          system-required: []
+          user-allowed: [currentDate, longTermMemory, taskState, historyMessages, userContent]
+          user-required: [historyMessages, userContent]
+          structured-output: false
+        ticket_buy:
+          system-allowed: []
+          system-required: []
+          user-allowed: [currentDate, longTermMemory, taskState, historyMessages, userContent]
+          user-required: [historyMessages, userContent]
+          structured-output: false
+        ticket_refund:
+          system-allowed: []
+          system-required: []
+          user-allowed: [currentDate, taskState, historyMessages, userContent]
+          user-required: [historyMessages, userContent]
+          structured-output: false
+        clarify:
+          system-allowed: []
+          system-required: []
+          user-allowed: [historyMessages, userContent]
+          user-required: [historyMessages, userContent]
+          structured-output: false
+        rag_question:
+          system-allowed: []
+          system-required: []
+          user-allowed: [knowledgeSegments, historyMessages, userContent]
+          user-required: [historyMessages, userContent]
+          structured-output: false
+        task-switch:
+          system-allowed: []
+          system-required: []
+          user-allowed: [currentState, taskSummary, historyMessages, userContent]
+          user-required: [currentState, historyMessages, userContent]
+          structured-output: true
+        title-naming:
+          system-allowed: []
+          system-required: []
+          user-allowed: [firstInput]
+          user-required: [firstInput]
+          structured-output: false
+        memory-note-update:
+          system-allowed: [noteMaxLength]
+          system-required: []
+          user-allowed: [currentDate, triggerNote, oldNote, deepMemory, newRounds]
+          user-required: [oldNote, newRounds]
+          structured-output: false
+        memory-dream-distill:
+          system-allowed: []
+          system-required: []
+          user-allowed: [currentDate, batchInfo, memoryNote, newRounds]
+          user-required: [newRounds]
+          structured-output: false
+        memory-dream-restructure:
+          system-allowed: [deepMaxLength, noteMaxLength]
+          system-required: []
+          user-allowed: [currentDate, distillate, deepMemory, memoryNote]
+          user-required: [distillate, deepMemory]
+          structured-output: false
     # 输入与内容安全：词表默认在代码（随安全评审发版），Nacos 仅可覆盖；高危词命中拒绝、敏感词命中固定安全回复
     security:
       max-input-length: 2000

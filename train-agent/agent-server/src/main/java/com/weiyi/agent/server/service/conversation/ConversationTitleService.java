@@ -9,7 +9,7 @@ import com.weiyi.agent.server.ai.safety.OutputSafety;
 import com.weiyi.agent.server.ai.safety.ThinkTagStripper;
 import com.weiyi.agent.server.ai.prompt.PromptAssembler;
 import com.weiyi.agent.server.constant.PromptScene;
-import com.weiyi.agent.server.ai.prompt.PromptTemplates;
+import com.weiyi.agent.server.service.NodeRegistry;
 import com.weiyi.agent.server.ai.provider.TokenUsage;
 import com.weiyi.agent.server.constant.AgentConstants;
 import com.weiyi.agent.server.constant.AgentMqConst;
@@ -48,7 +48,7 @@ public class ConversationTitleService {
     private final AUsageLogService usageLogService;
     private final AQuickCardService quickCardService;
     private final LlmProviderRegistry llmProviderRegistry;
-    private final PromptTemplates promptTemplates;
+    private final NodeRegistry nodeRegistry;
     private final PromptAssembler promptAssembler;
     private final MqSender mqSender;
 
@@ -58,7 +58,7 @@ public class ConversationTitleService {
                                     AUsageLogService usageLogService,
                                     AQuickCardService quickCardService,
                                     LlmProviderRegistry llmProviderRegistry,
-                                    PromptTemplates promptTemplates,
+                                    NodeRegistry nodeRegistry,
                                     PromptAssembler promptAssembler,
                                     MqSender mqSender) {
         this.conversationService = conversationService;
@@ -67,7 +67,7 @@ public class ConversationTitleService {
         this.usageLogService = usageLogService;
         this.quickCardService = quickCardService;
         this.llmProviderRegistry = llmProviderRegistry;
-        this.promptTemplates = promptTemplates;
+        this.nodeRegistry = nodeRegistry;
         this.promptAssembler = promptAssembler;
         this.mqSender = mqSender;
     }
@@ -135,9 +135,9 @@ public class ConversationTitleService {
         TokenUsage tokens;
         try {
             // 标题属附属任务，不追加业务安全常量，但反注入常量不可省略
-            String systemPrompt = promptAssembler.secureSystem(
-                    promptTemplates.system(PromptScene.TITLE_NAMING).render(), false);
-            String userPrompt = promptTemplates.user(PromptScene.TITLE_NAMING).render(Map.of(
+            NodeRegistry.CompiledPrompt prompt = nodeRegistry.requirePromptByName(PromptScene.TITLE_NAMING.key());
+            String systemPrompt = promptAssembler.secureSystem(prompt.system().render(), false);
+            String userPrompt = prompt.user().render(Map.of(
                     "firstInput", promptAssembler.wrap("input", firstInput)));
             ChatResponse response = llmProviderRegistry.getChatClient(modelId).prompt()
                     .system(systemPrompt)

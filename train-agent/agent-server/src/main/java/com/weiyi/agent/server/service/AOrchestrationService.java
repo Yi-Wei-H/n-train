@@ -4,13 +4,16 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.weiyi.agent.api.dto.ANodePromptReq;
 import com.weiyi.agent.api.dto.ANodeReq;
 import com.weiyi.agent.api.dto.ANodeTreeDTO;
+import com.weiyi.agent.api.dto.APromptCheckDTO;
+import com.weiyi.agent.api.dto.APromptCheckReq;
 import com.weiyi.agent.api.dto.APromptDTO;
 import com.weiyi.agent.api.dto.APromptReq;
 import com.weiyi.agent.api.dto.APromptVersionDTO;
 import com.weiyi.agent.api.dto.AToolDTO;
 import com.weiyi.agent.api.dto.AToolUpdateReq;
+import com.weiyi.agent.server.ai.prompt.PromptValidator;
 import com.weiyi.agent.server.constant.AgentConstants;
-import com.weiyi.agent.server.constant.ToolGroups;
+import com.weiyi.agent.server.constant.ToolGroup;
 import com.weiyi.agent.server.entity.ANode;
 import com.weiyi.agent.server.entity.ANodeTool;
 import com.weiyi.agent.server.entity.APrompt;
@@ -38,11 +41,11 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * AI 编排管理：节点树、工具注册表、提示词的增删改查与保存校验。
+ * AI 编排管理：节点树、工具注册表、提示词的增删改查、保存校验与版本刷新。
  *
- * <p>配置只落在库里，引擎按配置执行由后续步骤接入；本类不读缓存也不刷新运行时。
- * 提示词是节点的衍生表：按 node_id 一对一维护，与节点同一生命周期（节点删除时物理删除），
+ * <p>提示词是节点的衍生表：按 node_id 一对一维护，与节点同一生命周期（节点删除时物理删除），
  * 是否生效跟随节点状态。记忆与其他提示词不属于节点，由代码按 name 查询、SQL 手工新增。
+ * 任何写操作事务提交后通过 {@link NodeRegistry#bumpVersion()} 递增 Redis 版本号，多实例即时热重载。
  *
  * <p>节点侧没有受保护节点，结构靠四条校验兜住：根唯一、父节点不能是自身或后代、
  * 停用节点前它的所有下级必须已停用、上级链有停用节点时本节点不能启用（新增直接落成停用）。
@@ -57,6 +60,8 @@ public class AOrchestrationService {
     private final AToolMapper toolMapper;
     private final APromptMapper promptMapper;
     private final APromptVersionMapper promptVersionMapper;
+    private final PromptValidator promptValidator;
+    private final NodeRegistry nodeRegistry;
 
     // ==================== 节点树 ====================
 
@@ -164,11 +169,19 @@ public class AOrchestrationService {
         if (!create && status == AgentConstants.STATUS_OFF) {
             BizAssert.isTrue(!hasEnabledDescendant(node.getId()), ErrorCode.NODE_HAS_ENABLED_CHILDREN);
         }
+        String fsmState = StringUtils.hasText(req.getFsmState()) ? req.getFsmState().trim() : null;
+        if (status == AgentConstants.STATUS_ON && fsmState != null) {
+            Long sameFsm = nodeMapper.selectCount(Wrappers.<ANode>lambdaQuery()
+                    .eq(ANode::getFsmState, fsmState)
+                    .eq(ANode::getStatus, AgentConstants.STATUS_ON)
+                    .ne(!create, ANode::getId, req.getId()));
+            BizAssert.isTrue(sameFsm == null || sameFsm == 0, ErrorCode.NODE_FSM_DUPLICATE);
+        }
 
         List<String> toolNames = distinctTools(req.getToolNames());
         validateMount(toolNames);
 
-        // 提示词：节点必须有提示词正文；给了就校验非空，没给就要求库里已有非空正文
+        // 提示词：节点必须有提示词正文；给了就做语法与契约校验，没给就要求库里已有非空正文
         APrompt prompt = create ? null : promptMapper.selectOne(Wrappers.<APrompt>lambdaQuery()
                 .eq(APrompt::getNodeId, node.getId()));
         ANodePromptReq promptReq = req.getPrompt();
@@ -176,6 +189,7 @@ public class AOrchestrationService {
             BizAssert.isTrue(StringUtils.hasText(promptReq.getSystemPrompt())
                             && StringUtils.hasText(promptReq.getUserPrompt()),
                     ErrorCode.PROMPT_REQUIRED, "提示词正文不能为空");
+            promptValidator.assertValid(nodeKey, true, promptReq.getSystemPrompt(), promptReq.getUserPrompt());
         } else {
             BizAssert.isTrue(prompt != null && StringUtils.hasText(prompt.getSystemPrompt())
                             && StringUtils.hasText(prompt.getUserPrompt()),
@@ -190,7 +204,7 @@ public class AOrchestrationService {
         node.setDescription(req.getDescription());
         node.setTriggerWords(req.getTriggerWords());
         node.setInjectMemory(req.getInjectMemory() == null ? 0 : req.getInjectMemory());
-        node.setFsmState(req.getFsmState());
+        node.setFsmState(fsmState);
         node.setSortNo(req.getSortNo() == null ? 0 : req.getSortNo());
         node.setStatus(status);
         if (create) {
@@ -216,6 +230,7 @@ public class AOrchestrationService {
             prompt.setPromptType(node.getNodeType());
             promptMapper.updateById(prompt);
         }
+        nodeRegistry.bumpVersion();
         log.info("保存节点：id={} nodeKey={} 工具数={} 提示词={}", node.getId(), nodeKey, toolNames.size(),
                 promptReq != null);
     }
@@ -235,6 +250,7 @@ public class AOrchestrationService {
                     .eq(APromptVersion::getPromptId, prompt.getId()));
             promptMapper.deleteById(prompt.getId());
         }
+        nodeRegistry.bumpVersion();
         log.info("删除节点：id={} nodeKey={} 同时删除提示词={}", id, node.getNodeKey(), prompt != null);
     }
 
@@ -256,7 +272,8 @@ public class AOrchestrationService {
         }
         return tools.stream().map(tool -> {
             AToolDTO dto = BeanCopyUtils.copy(tool, AToolDTO.class);
-            dto.setMountable(ToolGroups.isMountableGroup(tool.getToolGroup())
+            dto.setGroupName(ToolGroup.labelOf(tool.getToolGroup()));
+            dto.setMountable(ToolGroup.isMountableGroup(tool.getToolGroup())
                     && !Integer.valueOf(1).equals(tool.getMissing()));
             dto.setNodeKeys(mountedBy.getOrDefault(tool.getToolName(), new ArrayList<>()));
             return dto;
@@ -276,6 +293,7 @@ public class AOrchestrationService {
             tool.setDescription(req.getDescription());
         }
         toolMapper.updateById(tool);
+        nodeRegistry.bumpVersion();
         log.info("更新工具：id={} status={}", tool.getId(), tool.getStatus());
     }
 
@@ -298,13 +316,35 @@ public class AOrchestrationService {
         BizAssert.notNull(prompt, ErrorCode.PROMPT_NOT_EXISTS);
         BizAssert.isTrue(StringUtils.hasText(req.getSystemPrompt()) && StringUtils.hasText(req.getUserPrompt()),
                 ErrorCode.PROMPT_REQUIRED, "提示词正文不能为空");
+        validatePromptWithOwner(prompt, req.getSystemPrompt(), req.getUserPrompt());
         prompt.setSystemPrompt(req.getSystemPrompt());
         prompt.setUserPrompt(req.getUserPrompt());
         prompt.setRemark(req.getRemark());
         prompt.setVersion(prompt.getVersion() == null ? 1 : prompt.getVersion() + 1);
         promptMapper.updateById(prompt);
         insertHistory(prompt, req.getOperatorId());
+        nodeRegistry.bumpVersion();
         log.info("保存提示词：id={} name={} version={}", prompt.getId(), prompt.getName(), prompt.getVersion());
+    }
+
+    /** 校验与样例预览渲染（不入库） */
+    public APromptCheckDTO checkPrompt(APromptCheckReq req) {
+        boolean nodePrompt = true;
+        String contractKey = StringUtils.hasText(req.getNodeKey()) ? req.getNodeKey().trim() : null;
+        if (req.getPromptId() != null) {
+            APrompt prompt = promptMapper.selectById(req.getPromptId());
+            BizAssert.notNull(prompt, ErrorCode.PROMPT_NOT_EXISTS);
+            nodePrompt = prompt.getNodeId() != null;
+            if (!nodePrompt) {
+                contractKey = prompt.getName();
+            } else if (!StringUtils.hasText(contractKey)) {
+                ANode owner = nodeMapper.selectById(prompt.getNodeId());
+                contractKey = owner != null ? owner.getNodeKey() : null;
+            }
+        } else if (req.getPromptType() != null && req.getPromptType() > 2) {
+            nodePrompt = false;
+        }
+        return promptValidator.validate(contractKey, nodePrompt, req.getSystemPrompt(), req.getUserPrompt());
     }
 
     /** 提示词历史版本（版本号倒序）；种子写入的首版没有快照，保存过才有 */
@@ -329,6 +369,7 @@ public class AOrchestrationService {
                 .eq(APromptVersion::getPromptId, promptId)
                 .eq(APromptVersion::getVersion, version));
         BizAssert.notNull(history, ErrorCode.PROMPT_VERSION_NOT_EXISTS);
+        validatePromptWithOwner(prompt, history.getSystemPrompt(), history.getUserPrompt());
 
         prompt.setSystemPrompt(history.getSystemPrompt());
         prompt.setUserPrompt(history.getUserPrompt());
@@ -336,6 +377,7 @@ public class AOrchestrationService {
         prompt.setVersion(prompt.getVersion() == null ? 1 : prompt.getVersion() + 1);
         promptMapper.updateById(prompt);
         insertHistory(prompt, operatorId);
+        nodeRegistry.bumpVersion();
         log.info("回滚提示词：id={} 目标版本={} 新版本={}", promptId, version, prompt.getVersion());
     }
 
@@ -442,6 +484,16 @@ public class AOrchestrationService {
                 .toList();
     }
 
+    private void validatePromptWithOwner(APrompt prompt, String systemPrompt, String userPrompt) {
+        boolean nodePrompt = prompt.getNodeId() != null;
+        String contractKey = prompt.getName();
+        if (nodePrompt) {
+            ANode owner = nodeMapper.selectById(prompt.getNodeId());
+            contractKey = owner != null ? owner.getNodeKey() : null;
+        }
+        promptValidator.assertValid(contractKey, nodePrompt, systemPrompt, userPrompt);
+    }
+
     /** 挂载校验：工具存在、未缺失、所在组在白名单内 */
     private void validateMount(List<String> toolNames) {
         if (toolNames.isEmpty()) {
@@ -456,7 +508,7 @@ public class AOrchestrationService {
             BizAssert.notNull(tool, ErrorCode.TOOL_NOT_EXISTS, "工具不存在：" + toolName);
             BizAssert.isTrue(!Integer.valueOf(1).equals(tool.getMissing()),
                     ErrorCode.TOOL_NOT_EXISTS, "工具在代码中已不存在：" + toolName);
-            BizAssert.isTrue(ToolGroups.isMountableGroup(tool.getToolGroup()),
+            BizAssert.isTrue(ToolGroup.isMountableGroup(tool.getToolGroup()),
                     ErrorCode.TOOL_NOT_MOUNTABLE, "该工具不可挂到对话节点：" + toolName);
         }
     }

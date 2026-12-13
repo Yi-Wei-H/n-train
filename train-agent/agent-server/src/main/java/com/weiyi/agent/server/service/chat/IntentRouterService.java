@@ -6,42 +6,40 @@ import com.weiyi.agent.server.service.model.AModelService;
 import com.weiyi.agent.server.ai.provider.LlmProviderRegistry;
 import com.weiyi.agent.server.ai.prompt.PromptAssembler;
 import com.weiyi.agent.server.constant.PromptScene;
-import com.weiyi.agent.server.ai.prompt.PromptTemplates;
 import com.weiyi.agent.server.ai.prompt.StructuredOutputInvoker;
 import com.weiyi.agent.server.config.AgentProperties;
 import com.weiyi.agent.server.constant.AgentConstants;
 import com.weiyi.agent.server.dto.IntentDecision;
 import com.weiyi.agent.server.dto.TaskSwitchDecision;
 import com.weiyi.agent.server.entity.AModel;
+import com.weiyi.agent.server.entity.ANode;
 import com.weiyi.agent.server.ai.tool.WorkMemory;
 import com.weiyi.agent.server.ai.tool.WorkMemoryStore;
 import com.weiyi.agent.server.ai.tool.WorkState;
+import com.weiyi.agent.server.service.NodeRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 意图路由与任务切换判定：IDLE 顶层路由 + 非 IDLE 状态内切换。
- * 路由调用 temperature 低、非流式、工具集为空；结构化失败降级 chat / CONTINUE，不阻断主回复。
- * RAG 未开放：rag_question 由服务端降级 chat；SIDE 仅查票任务有效，其余按 CONTINUE。
+ * 路由调用 temperature 低、非流式、工具集为空；结构化失败或落到停用节点降级兜底节点 chat，不阻断主回复。
+ * 合法意图集与节点提示词均来自 {@link NodeRegistry}。
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class IntentRouterService {
 
-    /** 合法意图枚举 */
-    private static final Set<String> INTENTS = Set.of(
-            AgentConstants.INTENT_CHAT, AgentConstants.INTENT_QUERY, AgentConstants.INTENT_BUY,
-            AgentConstants.INTENT_REFUND, AgentConstants.INTENT_RAG, AgentConstants.INTENT_CLARIFY);
-
     private final AModelService modelService;
     private final LlmProviderRegistry llmProviderRegistry;
-    private final PromptTemplates promptTemplates;
+    private final NodeRegistry nodeRegistry;
     private final PromptAssembler promptAssembler;
     private final StructuredOutputInvoker structuredOutputInvoker;
     private final AMessageService messageService;
@@ -69,17 +67,19 @@ public class IntentRouterService {
 
     private String doRoute(AModel model, Long userId, Long conversationId, String currentInput) {
         BeanOutputConverter<IntentDecision> converter = new BeanOutputConverter<>(IntentDecision.class);
-        String systemPrompt = promptAssembler.secureSystem(
-                promptTemplates.system(PromptScene.INTENT_ROUTER).render(), false);
-        String userPrompt = promptTemplates.user(PromptScene.INTENT_ROUTER).render(Map.of(
+        ANode root = nodeRegistry.requireRootNode();
+        NodeRegistry.CompiledPrompt prompt = nodeRegistry.requirePromptByNodeId(root.getId());
+        String systemPrompt = promptAssembler.secureSystem(prompt.system().render(), false);
+        String userPrompt = prompt.user().render(Map.of(
                 "sessionState", sessionStateText(conversationId),
                 "historyMessages", messageService.latestAsText(conversationId,
                         agentProperties.getRouter().getRouterMessageCount()),
                 "userContent", currentInput));
         // 路由喂近期消息文本，历史可能含敏感词：用无 SafeGuard 客户端（入口守卫是输入防线）
+        String fallback = nodeRegistry.fallbackIntentKey();
         IntentDecision decision = structuredOutputInvoker.invoke(
                 llmProviderRegistry.getChatClientWithoutSafeguard(model.getId()),
-                systemPrompt, userPrompt, converter, new IntentDecision(AgentConstants.INTENT_CHAT, 0.0, "FALLBACK"),
+                systemPrompt, userPrompt, converter, new IntentDecision(fallback, 0.0, "FALLBACK"),
                 "intent-router");
         String intent = normalizeIntent(decision);
         log.info("[router] userId={}, conversationId={}, intent={}, confidence={}, reason={}",
@@ -108,9 +108,9 @@ public class IntentRouterService {
 
     private String doSwitchDecision(AModel model, Long conversationId, String currentState, String currentInput) {
         BeanOutputConverter<TaskSwitchDecision> converter = new BeanOutputConverter<>(TaskSwitchDecision.class);
-        String systemPrompt = promptAssembler.secureSystem(
-                promptTemplates.system(PromptScene.TASK_SWITCH).render(), false);
-        String userPrompt = promptTemplates.user(PromptScene.TASK_SWITCH).render(Map.of(
+        NodeRegistry.CompiledPrompt prompt = nodeRegistry.requirePromptByName(PromptScene.TASK_SWITCH.key());
+        String systemPrompt = promptAssembler.secureSystem(prompt.system().render(), false);
+        String userPrompt = prompt.user().render(Map.of(
                 "currentState", currentState,
                 "taskSummary", taskSummaryText(conversationId),
                 "historyMessages", messageService.latestAsText(conversationId,
@@ -180,31 +180,32 @@ public class IntentRouterService {
         }
     }
 
-    /** 意图 → FSM 分支状态映射 */
+    /** 意图 → FSM 分支状态映射（从节点树取 fsm_state，缺省回落 CHAT） */
     public String intentToFsm(String intent) {
-        return switch (intent) {
-            case AgentConstants.INTENT_QUERY -> AgentConstants.FSM_QUERY;
-            case AgentConstants.INTENT_BUY -> AgentConstants.FSM_BUY;
-            case AgentConstants.INTENT_REFUND -> AgentConstants.FSM_REFUND;
-            default -> AgentConstants.FSM_CHAT;
-        };
+        ANode node = nodeRegistry.findEnabledNodeByKey(intent);
+        if (node != null && StringUtils.hasText(node.getFsmState())) {
+            return node.getFsmState().trim();
+        }
+        return AgentConstants.FSM_CHAT;
     }
 
-    /** 输出二次校验与归一化：非法枚举→chat；低置信→clarify；rag 未开放→chat */
-    private String normalizeIntent(IntentDecision decision) {
+    /** 输出二次校验与归一化：不在启用子节点集合内（含已停用节点）→ 兜底 chat；低置信 → clarify */
+    String normalizeIntent(IntentDecision decision) {
+        String fallback = nodeRegistry.fallbackIntentKey();
+        Set<String> enabledIntents = nodeRegistry.enabledRootChildren().stream()
+                .map(ANode::getNodeKey)
+                .collect(Collectors.toSet());
         String intent = decision.intent();
-        if (intent == null || !INTENTS.contains(intent)) {
-            return AgentConstants.INTENT_CHAT;
-        }
-        if (AgentConstants.INTENT_RAG.equals(intent)) {
-            return AgentConstants.INTENT_CHAT;
+        if (intent == null || !enabledIntents.contains(intent)) {
+            return fallback;
         }
         Double confidence = decision.confidence();
         if (confidence == null || confidence < 0 || confidence > 1) {
-            return AgentConstants.INTENT_CHAT;
+            return fallback;
         }
         if (confidence < agentProperties.getRouter().getConfidenceThreshold()) {
-            return AgentConstants.INTENT_CLARIFY;
+            return enabledIntents.contains(AgentConstants.INTENT_CLARIFY)
+                    ? AgentConstants.INTENT_CLARIFY : fallback;
         }
         return intent;
     }

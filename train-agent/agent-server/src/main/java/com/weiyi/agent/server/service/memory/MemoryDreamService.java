@@ -1,7 +1,6 @@
 package com.weiyi.agent.server.service.memory;
 
 import com.weiyi.agent.server.ai.prompt.PromptAssembler;
-import com.weiyi.agent.server.ai.prompt.PromptTemplates;
 import com.weiyi.agent.server.ai.provider.ChatTexts;
 import com.weiyi.agent.server.ai.provider.LlmProviderRegistry;
 import com.weiyi.agent.server.ai.provider.TokenUsage;
@@ -17,6 +16,7 @@ import com.weiyi.agent.server.entity.AMemoryNote;
 import com.weiyi.agent.server.entity.AMessage;
 import com.weiyi.agent.server.entity.AModel;
 import com.weiyi.agent.server.entity.AUserMemoryDeep;
+import com.weiyi.agent.server.service.NodeRegistry;
 import com.weiyi.agent.server.service.conversation.AMessageService;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
@@ -64,7 +64,7 @@ public class MemoryDreamService {
     private final MemoryTaskSupport taskSupport;
     private final AMessageService messageService;
     private final LlmProviderRegistry llmProviderRegistry;
-    private final PromptTemplates promptTemplates;
+    private final NodeRegistry nodeRegistry;
     private final PromptAssembler promptAssembler;
     private final MemoryNoteTools memoryNoteTools;
     private final DeepMemoryTools deepMemoryTools;
@@ -234,9 +234,9 @@ public class MemoryDreamService {
         vars.put("batchInfo", batchInfo);
         vars.put("memoryNote", promptAssembler.wrap("memory", noteText));
         vars.put("newRounds", promptAssembler.wrap("history", MemoryNoteUpdateService.renderRounds(batch)));
-        String systemPrompt = promptAssembler.secureSystem(
-                promptTemplates.system(PromptScene.MEMORY_DREAM_DISTILL).render(vars), false);
-        String userPrompt = promptTemplates.user(PromptScene.MEMORY_DREAM_DISTILL).render(vars);
+        NodeRegistry.CompiledPrompt prompt = nodeRegistry.requirePromptByName(PromptScene.MEMORY_DREAM_DISTILL.key());
+        String systemPrompt = promptAssembler.secureSystem(prompt.system().render(vars), false);
+        String userPrompt = prompt.user().render(vars);
         ChatResponse response = withRetry(agentProperties.getMemory().getDreamCallRetries(), "提炼", userId,
                 () -> call(userId, conversationId, model, systemPrompt, userPrompt, null, "提炼"));
         if (response == null) {
@@ -259,9 +259,9 @@ public class MemoryDreamService {
         vars.put("memoryNote", promptAssembler.wrap("memory", noteText));
         vars.put("deepMaxLength", agentProperties.getMemory().getDeepMaxLength());
         vars.put("noteMaxLength", agentProperties.getMemory().getNoteMaxLength());
-        String systemPrompt = promptAssembler.secureSystem(
-                promptTemplates.system(PromptScene.MEMORY_DREAM_RESTRUCTURE).render(vars), false);
-        String userPrompt = promptTemplates.user(PromptScene.MEMORY_DREAM_RESTRUCTURE).render(vars);
+        NodeRegistry.CompiledPrompt prompt = nodeRegistry.requirePromptByName(PromptScene.MEMORY_DREAM_RESTRUCTURE.key());
+        String systemPrompt = promptAssembler.secureSystem(prompt.system().render(vars), false);
+        String userPrompt = prompt.user().render(vars);
         ChatResponse response = withRetry(agentProperties.getMemory().getDreamCallRetries(), "重构", userId,
                 () -> call(userId, conversationId, model, systemPrompt, userPrompt, ctx, "重构",
                         memoryNoteTools, deepMemoryTools));

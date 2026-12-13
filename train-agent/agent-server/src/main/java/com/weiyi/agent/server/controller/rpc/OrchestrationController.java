@@ -3,6 +3,8 @@ package com.weiyi.agent.server.controller.rpc;
 import com.weiyi.agent.api.api.AgentOrchestrationApi;
 import com.weiyi.agent.api.dto.ANodeReq;
 import com.weiyi.agent.api.dto.ANodeTreeDTO;
+import com.weiyi.agent.api.dto.APromptCheckDTO;
+import com.weiyi.agent.api.dto.APromptCheckReq;
 import com.weiyi.agent.api.dto.APromptDTO;
 import com.weiyi.agent.api.dto.APromptReq;
 import com.weiyi.agent.api.dto.APromptVersionDTO;
@@ -54,6 +56,11 @@ public class OrchestrationController implements AgentOrchestrationApi {
     @Override
     public void savePrompt(@Valid APromptReq req) {
         orchestrationService.savePrompt(req);
+    }
+
+    @Override
+    public APromptCheckDTO checkPrompt(@Valid APromptCheckReq req) {
+        return orchestrationService.checkPrompt(req);
     }
 
     @Override

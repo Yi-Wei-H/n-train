@@ -151,4 +151,7 @@ public final class RedisKeys {
     public static String agentToolRef(long conversationId) {
         return "ntrain:agent:tool:ref:" + conversationId;
     }
+
+    /** agent AI 编排配置版本号（节点/挂载/工具/提示词保存后递增，多实例按版本号重载） */
+    public static final String ORCH_VERSION = "ntrain:agent:orch:version";
 }

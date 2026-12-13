@@ -254,7 +254,10 @@
               v-model="form.description" type="textarea" :rows="3" maxlength="255" show-word-limit
               placeholder="这个节点管什么；非空时原样进入上级路由提示词"
             />
-            <div class="form-hint">写给路由模型看的话，不要写内部备注</div>
+            <div class="form-hint">写给路由模型看的话，不要写内部备注；当前版本仍需同步修改顶层路由提示词，树形引擎上线后将自动拼入路由提示词</div>
+            <div v-if="hasInternalDescNote(form.description)" class="form-hint is-warning">
+              节点说明包含「临时/调试」等内部备注词，建议改为面向路由模型的业务描述
+            </div>
           </el-form-item>
           <el-form-item label="触发词">
             <el-input v-model="form.triggerWords" maxlength="255" show-word-limit placeholder="逗号分隔，如 下单,购票,买票" />
@@ -286,6 +289,10 @@
       </el-tab-pane>
 
       <el-tab-pane label="提示词" name="prompt">
+        <el-alert
+          type="info" :closable="false" show-icon class="prompt-safety-alert"
+          title="安全约束由系统在每次调用时自动追加，不在此编辑。"
+        />
         <el-form :model="form" label-width="110px">
           <el-form-item label="system" required>
             <el-input
@@ -305,9 +312,11 @@
             <el-input v-model="form.remark" maxlength="255" show-word-limit placeholder="这一版改了什么" @input="promptDirty = true" />
           </el-form-item>
           <el-form-item>
-            <div class="form-hint">
-              提示词与节点同一生命周期：保存节点时一并落库{{ form.id ? '；正文与变更说明都没改动时不会产生新版本' : '' }}。
-              删除节点会连同提示词与历史版本一起删除。
+            <div class="prompt-toolbar">
+              <el-button :loading="checking" @click="checkNodePrompt">校验与预览</el-button>
+              <span class="form-hint">
+                提示词与节点同一生命周期：保存节点时一并落库{{ form.id ? '；正文与变更说明都没改动时不会产生新版本' : '' }}。
+              </span>
             </div>
           </el-form-item>
         </el-form>
@@ -370,6 +379,10 @@
 
   <!-- ==================== 提示词弹窗 ==================== -->
   <el-dialog v-model="promptDialog" title="编辑提示词" width="700px" top="5vh" class="form-dialog" destroy-on-close>
+    <el-alert
+      type="info" :closable="false" show-icon class="prompt-safety-alert"
+      title="安全约束由系统在每次调用时自动追加，不在此编辑。"
+    />
     <el-form :model="promptForm" label-width="110px">
       <el-form-item label="名称">
         <span>{{ promptForm.name }}</span>
@@ -387,12 +400,66 @@
         <el-input v-model="promptForm.remark" maxlength="255" show-word-limit placeholder="这一版改了什么" />
       </el-form-item>
       <el-form-item>
-        <div class="form-hint">名称、类型与所属节点不可改；保存即产生新版本，历史只增不改。</div>
+        <div class="prompt-toolbar">
+          <el-button :loading="checking" @click="checkStandalonePrompt">校验与预览</el-button>
+          <span class="form-hint">名称、类型与所属节点不可改；保存即产生新版本，历史只增不改。</span>
+        </div>
       </el-form-item>
     </el-form>
     <template #footer>
       <el-button @click="promptDialog = false">取消</el-button>
       <el-button type="primary" :loading="promptSaving" @click="savePrompt">保存</el-button>
+    </template>
+  </el-dialog>
+
+  <!-- ==================== 提示词校验与预览弹窗 ==================== -->
+  <el-dialog
+    v-model="checkDialog" title="提示词校验与样例预览" width="760px" top="5vh"
+    class="form-dialog" destroy-on-close
+  >
+    <template v-if="checkResult">
+      <el-alert
+        :type="checkResult.valid ? 'success' : 'error'" :closable="false" show-icon
+        :title="checkResult.valid ? '校验通过，可以保存' : '校验不通过，请修正后再保存'"
+      />
+      <ul v-if="checkResult.errors?.length" class="check-list is-danger">
+        <li v-for="(err, idx) in checkResult.errors" :key="idx">{{ err }}</li>
+      </ul>
+      <ul v-if="checkResult.warnings?.length" class="check-list is-warning">
+        <li v-for="(warn, idx) in checkResult.warnings" :key="idx">{{ warn }}</li>
+      </ul>
+      <div v-if="checkResult.contractMatched" class="contract-box">
+        <div class="hint">契约标识：<span class="mono">{{ checkResult.contractKey }}</span></div>
+        <div class="contract-row">
+          <span class="contract-label">system 变量：</span>
+          <span v-if="!checkResult.allowedSystemVars?.length" class="hint">无</span>
+          <el-tag
+            v-for="v in checkResult.allowedSystemVars || []" :key="`s-${v}`"
+            size="small" effect="plain" class="node-chip mono"
+            :type="(checkResult.requiredSystemVars || []).includes(v) ? 'danger' : 'info'"
+          >{{ v }}{{ (checkResult.requiredSystemVars || []).includes(v) ? '（必含）' : '' }}</el-tag>
+        </div>
+        <div class="contract-row">
+          <span class="contract-label">user 变量：</span>
+          <span v-if="!checkResult.allowedUserVars?.length" class="hint">无</span>
+          <el-tag
+            v-for="v in checkResult.allowedUserVars || []" :key="`u-${v}`"
+            size="small" effect="plain" class="node-chip mono"
+            :type="(checkResult.requiredUserVars || []).includes(v) ? 'danger' : 'info'"
+          >{{ v }}{{ (checkResult.requiredUserVars || []).includes(v) ? '（必含）' : '' }}</el-tag>
+        </div>
+      </div>
+      <el-form label-width="80px" class="version-preview">
+        <el-form-item label="system">
+          <el-input :model-value="checkResult.renderedSystem || ''" type="textarea" :rows="7" readonly class="mono" />
+        </el-form-item>
+        <el-form-item label="user">
+          <el-input :model-value="checkResult.renderedUser || ''" type="textarea" :rows="7" readonly class="mono" />
+        </el-form-item>
+      </el-form>
+    </template>
+    <template #footer>
+      <el-button @click="checkDialog = false">关闭</el-button>
     </template>
   </el-dialog>
 
@@ -550,7 +617,7 @@ function applyFilter() {
         id: `g:${t.toolGroup}`,
         isGroup: true,
         toolGroup: t.toolGroup,
-        groupName: groupNameOf(t.toolGroup),
+        groupName: t.groupName || groupNameOf(t.toolGroup),
         mountable: groupMountable.value.get(t.toolGroup) === true,
         children: []
       })
@@ -575,6 +642,10 @@ function nodeKeyOfPrompt(prompt) {
 function toolSummary(row) {
   const names = (row.toolNames || []).map((n) => toolMap.value.get(n)?.displayName || n)
   return names.length ? names.join('、') : '未挂工具'
+}
+
+function hasInternalDescNote(text) {
+  return /临时|调试/.test(String(text || ''))
 }
 
 function deleteTip(row) {
@@ -657,7 +728,12 @@ const toolGroupsForForm = computed(() => {
     const mountable = groupMountable.value.get(t.toolGroup) === true
     if (!mountable && !mounted) continue
     if (!groups.has(t.toolGroup)) {
-      groups.set(t.toolGroup, { code: t.toolGroup, name: groupNameOf(t.toolGroup), mountable, tools: [] })
+      groups.set(t.toolGroup, {
+        code: t.toolGroup,
+        name: t.groupName || groupNameOf(t.toolGroup),
+        mountable,
+        tools: []
+      })
     }
     groups.get(t.toolGroup).tools.push(t)
   }
@@ -844,6 +920,46 @@ async function savePrompt() {
   }
 }
 
+// ---------- 提示词校验与预览 ----------
+
+const checkDialog = ref(false)
+const checking = ref(false)
+const checkResult = ref(null)
+
+async function runPromptCheck(payload) {
+  const lack = requireFields(payload, [
+    ['system 提示词', payload.systemPrompt],
+    ['user 提示词', payload.userPrompt]
+  ])
+  if (lack) return ElMessage.warning(lack)
+  checking.value = true
+  try {
+    checkResult.value = await request.post('/orch/prompt/check', payload)
+    checkDialog.value = true
+  } finally {
+    checking.value = false
+  }
+}
+
+function checkNodePrompt() {
+  return runPromptCheck({
+    promptId: form.id ? promptByNodeId.value.get(String(form.id))?.id || null : null,
+    nodeKey: form.nodeKey?.trim() || null,
+    promptType: form.nodeType,
+    systemPrompt: form.systemPrompt,
+    userPrompt: form.userPrompt
+  })
+}
+
+function checkStandalonePrompt() {
+  return runPromptCheck({
+    promptId: promptForm.id,
+    promptType: promptForm.promptType,
+    systemPrompt: promptForm.systemPrompt,
+    userPrompt: promptForm.userPrompt
+  })
+}
+
 // ---------- 提示词历史版本与回滚 ----------
 
 const versionDialog = ref(false)
@@ -934,5 +1050,54 @@ onMounted(load)</script>
 
 .version-preview {
   margin-top: 12px;
+}
+
+.prompt-safety-alert {
+  margin-bottom: 12px;
+}
+
+.prompt-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.form-hint.is-warning {
+  color: var(--warning-text, #b88230);
+}
+
+.check-list {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.check-list.is-danger {
+  color: var(--danger-text);
+}
+
+.check-list.is-warning {
+  color: var(--warning-text, #b88230);
+}
+
+.contract-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.contract-row {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.contract-label {
+  font-size: 12px;
+  color: var(--text-2);
 }
 </style>

@@ -1,6 +1,7 @@
 package com.weiyi.agent.server.service.chat;
 import com.weiyi.agent.server.service.AUsageLogService;
 import com.weiyi.agent.server.service.AQuickCardService;
+import com.weiyi.agent.server.service.NodeRegistry;
 import com.weiyi.agent.server.service.conversation.AMessageService;
 import com.weiyi.agent.server.service.memory.MemoryCommandService;
 import com.weiyi.agent.server.service.memory.MemoryDocumentService;
@@ -9,7 +10,6 @@ import com.weiyi.agent.server.service.conversation.ConversationTitleService;
 import com.weiyi.agent.server.service.conversation.AccountConversationService;
 import com.weiyi.agent.server.service.model.AUserModelService;
 import com.weiyi.agent.server.service.conversation.AConversationService;
-import com.weiyi.agent.server.service.memory.MemoryCommandService;
 import com.weiyi.agent.server.service.model.AModelService;
 
 import com.weiyi.agent.server.ai.provider.ChatTexts;
@@ -18,16 +18,10 @@ import com.weiyi.agent.server.ai.provider.LlmProviderRegistry;
 import com.weiyi.agent.server.ai.safety.OutputSafety;
 import com.weiyi.agent.server.ai.prompt.PromptAssembler;
 import com.weiyi.agent.server.ai.prompt.PromptSanitizer;
-import com.weiyi.agent.server.constant.PromptScene;
-import com.weiyi.agent.server.ai.prompt.PromptTemplates;
 import com.weiyi.agent.server.ai.safety.StreamScrubber;
 import com.weiyi.agent.server.ai.safety.ThinkTagStripper;
 import com.weiyi.agent.server.ai.provider.TokenUsage;
-import com.weiyi.agent.server.ai.tool.OrderQueryTools;
-import com.weiyi.agent.server.ai.tool.OperationQueryTools;
-import com.weiyi.agent.server.ai.tool.PassengerTools;
-import com.weiyi.agent.server.ai.tool.PrepareTools;
-import com.weiyi.agent.server.ai.tool.TicketQueryTools;
+import com.weiyi.agent.server.ai.tool.ChatToolCatalog;
 import com.weiyi.agent.server.ai.tool.ToolContexts;
 import com.weiyi.agent.server.ai.tool.ToolExecutionContext;
 import com.weiyi.agent.server.ai.tool.WorkMemory;
@@ -40,6 +34,7 @@ import com.weiyi.agent.server.dto.PendingConfirmVO;
 import com.weiyi.agent.server.entity.AConversation;
 import com.weiyi.agent.server.entity.AMessage;
 import com.weiyi.agent.server.entity.AModel;
+import com.weiyi.agent.server.entity.ANode;
 import com.weiyi.agent.server.entity.AQuickCard;
 import com.weiyi.agent.server.entity.AUserModel;
 import com.weiyi.agent.server.req.AUsageLogReq;
@@ -58,9 +53,11 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.http.MediaType;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.time.LocalDateTime;
@@ -89,7 +86,7 @@ public class ChatService {
     private final AgentProperties agentProperties;
     private final LlmProviderRegistry llmProviderRegistry;
     private final ThreadPoolTaskExecutor chatExecutor;
-    private final PromptTemplates promptTemplates;
+    private final NodeRegistry nodeRegistry;
     private final PromptAssembler promptAssembler;
     private final ChatSecurityGuard chatSecurityGuard;
     private final MemoryCommandService memoryCommandService;
@@ -98,11 +95,7 @@ public class ChatService {
     private final ChatRoundPersistService chatRoundPersistService;
     private final IntentRouterService intentRouterService;
     private final WorkMemoryStore workMemoryStore;
-    private final TicketQueryTools ticketQueryTools;
-    private final PassengerTools passengerTools;
-    private final PrepareTools prepareTools;
-    private final OrderQueryTools orderQueryTools;
-    private final OperationQueryTools operationQueryTools;
+    private final ChatToolCatalog chatToolCatalog;
     private final AccountConversationService accountConversationService;
     private final ScheduledExecutorService titleProbeScheduler;
 
@@ -203,22 +196,23 @@ public class ChatService {
             }
 
             // FSM 路由编排：IDLE 顶层路由；非 IDLE 状态内切换判定（SWITCH 清任务实体后重新路由）
-            // 返回有效分支的 FSM 状态（clarify 轮保持 IDLE），供工具门禁与场景模板共同消费
+            // 返回有效分支的 FSM 状态（clarify 轮保持 IDLE），供工具门禁与节点解析共同消费
             String branchFsm = resolveBranch(userId, conversationId, context);
-            PromptScene branchScene = sceneOf(branchFsm);
-            log.info("本轮会话路由状态：{}",branchScene.key());
+            ANode branchNode = nodeRegistry.resolveBranchNode(branchFsm);
+            String effectiveFsm = effectiveFsmOf(branchNode);
+            log.info("本轮会话路由状态：branchFsm={} -> nodeKey={} (effectiveFsm={})",
+                    branchFsm, branchNode.getNodeKey(), effectiveFsm);
 
-            // 分支上下文（工具由分支白名单随请求注册，身份经 toolContext 服务端注入，不进模型 schema；
-            // 工具按 FSM 状态串门禁，与 ToolExecutionContext.state 对齐）
-            List<Message> messages = buildBranchContext(branchScene, conversationId, userId, context, cardData);
+            // 分支上下文（工具按节点挂载+启用+未缺失过滤注册，提示词按 node_id 从库内读取）
+            List<Message> messages = buildBranchContext(branchNode, effectiveFsm, conversationId, userId, context, cardData);
             // 每轮一个请求标识：本轮所有工具调用共用，预检据此识别"同一轮里的第二次预检"
             final String turnId = UUID.randomUUID().toString();
             ChatClient.ChatClientRequestSpec promptSpec = llmProviderRegistry
                     .getChatClientWithoutSafeguard(currentModel.getId())
                     .prompt()
                     .toolContext(Map.of(ToolContexts.KEY, new ToolExecutionContext(
-                            userId, conversationId, turnId, branchFsm, null)));
-            registerBranchTools(promptSpec, branchScene);
+                            userId, conversationId, turnId, effectiveFsm, null)));
+            registerBranchTools(promptSpec, branchNode);
 
             String traceId = TraceIdSupport.current();
             // 思考块剥离（模型级开关）：部分思考模型拒绝关闭参数且思考混在正文，剥离后才进脱敏与落库口径
@@ -351,63 +345,54 @@ public class ChatService {
         return fsm;
     }
 
-    /** FSM 状态 → 分支模板场景（IDLE 作为分支仅出现在 clarify 轮）
-     * FSM_QUERY -> QUERY(query-system.st / query-user.st)
-     */
-    private PromptScene sceneOf(String fsm) {
-        return switch (fsm) {
-            case AgentConstants.FSM_QUERY -> PromptScene.QUERY;
-            case AgentConstants.FSM_BUY -> PromptScene.BUY;
-            case AgentConstants.FSM_REFUND -> PromptScene.REFUND;
-            case AgentConstants.FSM_IDLE -> PromptScene.CLARIFY;
-            default -> PromptScene.CHAT;
-        };
+    /** 解析节点的有效 FSM 状态（clarify 无 fsm_state 对应 IDLE；其余缺省按 CHAT 处理） */
+    private String effectiveFsmOf(ANode branchNode) {
+        if (StringUtils.hasText(branchNode.getFsmState())) {
+            return branchNode.getFsmState().trim();
+        }
+        return AgentConstants.INTENT_CLARIFY.equals(branchNode.getNodeKey())
+                ? AgentConstants.FSM_IDLE : AgentConstants.FSM_CHAT;
     }
 
     /**
-     * 分支工具白名单：CHAT 只挂确认单查询（回答"买到了吗""办到哪一步"，不能下单）；CLARIFY 无工具；
-     * 查询=站点/车票/详情；购票=查询+乘车人+预检+确认单查询；退票=订单+预检。execute 永不注册
+     * 按节点配置注册工具：仅挂当前节点允许、已启用、未缺失且所在组在白名单内的工具方法。
+     * execute 永不进工具目录。
      */
-    private void registerBranchTools(ChatClient.ChatClientRequestSpec spec, PromptScene scene) {
-        switch (scene) {
-            case QUERY -> spec.tools(ticketQueryTools);
-            case BUY -> spec.tools(ticketQueryTools, passengerTools, prepareTools, operationQueryTools);
-            case REFUND -> spec.tools(orderQueryTools, prepareTools);
-            case CHAT -> spec.tools(operationQueryTools);
-            default -> {
-                // CLARIFY：不注册业务工具
-            }
+    private void registerBranchTools(ChatClient.ChatClientRequestSpec spec, ANode branchNode) {
+        ToolCallback[] callbacks = chatToolCatalog.selectCallbacks(nodeRegistry.enabledToolsOfNode(branchNode.getId()));
+        if (callbacks.length > 0) {
+            spec.tools((Object[]) callbacks);
         }
     }
 
     /**
-     * 分支上下文组装：system 经装配器追加安全常量；各分支按模板槽位渲染——
-     * 深记忆（chat / 查票 / 购票）与记忆笔记（仅 chat）全文注入，记忆关闭时不注入；卡片数据段以随机边界包裹，
+     * 分支上下文组装：提示词按 node_id 取自库内；system 经装配器追加安全常量；
+     * 各分支按模板槽位渲染——深记忆与记忆笔记全文注入（记忆关闭时不注入）；卡片数据段以随机边界包裹，
      * 历史与本轮输入渲染前净化；业务分支注入服务端当前日期与任务状态摘要，"明天/后天"由模型按此换算。
      */
-    private List<Message> buildBranchContext(PromptScene scene, Long conversationId, Long userId,
-                                             String currentInput, String cardData) {
+    private List<Message> buildBranchContext(ANode branchNode, String effectiveFsm, Long conversationId,
+                                             Long userId, String currentInput, String cardData) {
+        NodeRegistry.CompiledPrompt prompt = nodeRegistry.requirePromptByNodeId(branchNode.getId());
         boolean cardRound = !"无".equals(cardData);
         List<Message> messages = new ArrayList<>();
-        messages.add(new SystemMessage(promptAssembler.secureSystem(
-                promptTemplates.system(scene).render(), true)));
+        messages.add(new SystemMessage(promptAssembler.secureSystem(prompt.system().render(), true)));
         MemoryDocumentService.Documents docs = memoryDocumentService.documentsForPrompt(userId);
-        String userPrompt = switch (scene) {
-            case CLARIFY -> promptTemplates.user(scene).render(Map.of(
+        String userPrompt = switch (effectiveFsm) {
+            case AgentConstants.FSM_IDLE -> prompt.user().render(Map.of(
                     "historyMessages", sanitizedHistory(conversationId),
                     "userContent", PromptSanitizer.sanitize(currentInput)));
-            case QUERY, BUY -> promptTemplates.user(scene).render(Map.of(
+            case AgentConstants.FSM_QUERY, AgentConstants.FSM_BUY -> prompt.user().render(Map.of(
                     "currentDate", LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")),
                     "longTermMemory", promptAssembler.wrap("memory", docs.deep()),
                     "taskState", promptAssembler.wrap("tool", branchTaskSummary(conversationId)),
                     "historyMessages", sanitizedHistory(conversationId),
                     "userContent", PromptSanitizer.sanitize(currentInput)));
-            case REFUND -> promptTemplates.user(scene).render(Map.of(
+            case AgentConstants.FSM_REFUND -> prompt.user().render(Map.of(
                     "currentDate", LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")),
                     "taskState", promptAssembler.wrap("tool", branchTaskSummary(conversationId)),
                     "historyMessages", sanitizedHistory(conversationId),
                     "userContent", PromptSanitizer.sanitize(currentInput)));
-            default -> promptTemplates.user(scene).render(Map.of(
+            default -> prompt.user().render(Map.of(
                     "longTermMemory", promptAssembler.wrap("memory", docs.deep()),
                     "conversationSummary", promptAssembler.wrap("summary", docs.note()),
                     "historyMessages", sanitizedHistory(conversationId),

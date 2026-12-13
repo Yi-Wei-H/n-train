@@ -1,6 +1,7 @@
 package com.weiyi.agent.server.ai.tool;
 
 import com.weiyi.agent.server.constant.ToolConstants;
+import com.weiyi.agent.server.constant.ToolGroup;
 import com.weiyi.business.api.api.TicketQueryApi;
 import com.weiyi.business.api.dto.StationDTO;
 import com.weiyi.business.api.dto.TicketDTO;
@@ -37,6 +38,7 @@ public class TicketQueryTools {
 
     @Tool(name = "queryStations",
             description = "按关键词查询车站（站名/拼音/车站代码模糊匹配），用于站名纠错与车站代码标准化；后续查询车票须使用返回的 stationCode")
+    @ToolMeta(displayName = "车站查询", group = ToolGroup.TICKET_QUERY, riskLevel = 1, sortNo = 1)
     public String queryStations(@ToolParam(description = "站点关键词：站名、拼音或车站代码") String keyword) {
         log.info("[tool] queryStations keyword={}", keyword);
         if (keyword == null || keyword.isBlank()) {
@@ -62,6 +64,7 @@ public class TicketQueryTools {
 
     @Tool(name = "queryTickets",
             description = "按乘车日期与出发/到达站查询可购车次列表（含各席别余票与票价）。缺日期或站点未标准化时先追问用户或调用 queryStations")
+    @ToolMeta(displayName = "车次查询", group = ToolGroup.TICKET_QUERY, riskLevel = 1, sortNo = 2)
     public String queryTickets(
             @ToolParam(description = "出发站代码（queryStations 返回的 stationCode）") String fromStationCode,
             @ToolParam(description = "到达站代码（queryStations 返回的 stationCode）") String toStationCode,
@@ -182,6 +185,7 @@ public class TicketQueryTools {
 
     @Tool(name = "queryTicketDetail",
             description = "按车票引用查询单车次实时席别余票（购票前复核用）；不产生新引用，不替代 prepareBuy 的最终复检")
+    @ToolMeta(displayName = "车次余票复核", group = ToolGroup.TICKET_QUERY, riskLevel = 1, sortNo = 3)
     public String queryTicketDetail(@ToolParam(description = "车票列表中的车票引用 ticketRef") String ticketRef,
                                     ToolContext toolContext) {
         ToolExecutionContext ctx = ToolContexts.from(toolContext);
